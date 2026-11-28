@@ -533,7 +533,7 @@ export const P3 = {
     'sched.perDay': 'Giornata di {h} h per persona.',
     'sched.note': 'Stima per un cantiere residenziale tipo. Le lavorazioni si svolgono una dopo l’altra e l’attesa tecnica inizia a fine lavoro di ciascuna.',
     'sched.empty': 'Completa le misure delle tue lavorazioni per vedere il cronoprogramma.',
-    'sched.col.hh': 'HH',
+    'sched.col.hh': 'Ore-uomo',
     'sched.col.active': 'Giorni attivi',
     'sched.col.dead': 'Giorni morti',
     'sched.dead.curing': 'Maturazione del calcestruzzo',

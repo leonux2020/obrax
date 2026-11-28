@@ -13,8 +13,11 @@ const tokens = (s) => (String(s).match(TOKEN) || []).sort();
 
 // A translation may legitimately equal the Spanish text (units "m2", "cm", brand, cognates). Each language has an EXACT ceiling of
 // such values; the keys company.taxId.* are excluded because dict.js reuses the Spanish set on purpose (legal national terms).
-// TODO(Sprint 2B): review these values and lower the ceilings as real translations (or documented cognates) land.
-const MAX_SAME_AS_ES = { en: 47, it: 59, pt: 144, fr: 31, de: 23 };
+// Sprint 2B audit of pt (143) and it (58): every remaining copy is a unit/symbol/format ("m2", "30×30 cm", "{name} {rate}%"), the brand
+// ("CUBRAX", "CUBRAX PRO", the Japadigital credit baked into the Spanish logo), or a word that is genuinely identical in that language
+// (cognates such as "Cliente", "Total", "Material", "Saldo", "Tipo", "Editar"; pt-BR menu term "Ajustes" used by 9 pt texts; loanword "Ticket").
+// TODO(Sprint 2B, en/fr/de): the same audit is still pending for these three languages.
+const MAX_SAME_AS_ES = { en: 47, it: 58, pt: 143, fr: 31, de: 23 };
 // Languages with missing keys would get an exact ceiling here. Today every language is complete, so the rule is strict (see below).
 const MAX_MISSING = {};
 

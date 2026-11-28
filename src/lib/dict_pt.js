@@ -368,7 +368,7 @@ export const PT = {
   "photo.pdfTitle": "Registo visual no terreno",
   "photo.pdfClientTitle": "Registo fotográfico",
   "lang.label": "Idioma",
-  "photo.shoot": "Disparar",
+  "photo.shoot": "Fotografar",
   "photo.upload": "Carregar ficheiro",
   "photo.cameraTitle": "Câmara",
   "photo.cameraFor": "Foto: {slot}",
