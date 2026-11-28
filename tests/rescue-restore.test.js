@@ -4,20 +4,11 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(p, 'utf8');
 
-describe('rescue: the business modules deleted by mistake are back', () => {
-  it('every restored module exists and is a real component / lib', () => {
-    for (const f of [
-      'src/components/CashSheet.jsx',
-      'src/components/HseSheet.jsx',
-      'src/components/InvoiceSheet.jsx',
-      'src/components/PhotoGallery.jsx',
-      'src/components/ProfileSheet.jsx',
-      'src/components/MachineryCard.jsx',
-      'src/components/SignatureField.jsx',
-      'src/components/TrafficLight.jsx',
-      'src/components/workspace/MachineryBlock.jsx',
-      'src/lib/hse.js',
-    ]) {
+describe('rescue: the business modules that are still part of the product stay in place', () => {
+  // CashSheet, ProfileSheet, InvoiceSheet, PhotoGallery, MachineryCard, SignatureField, TrafficLight and workspace/MachineryBlock were
+  // orphans (no importer in src/) and were removed on purpose in 958bed3: they are no longer expected here.
+  it('every kept module exists and is a real component / lib', () => {
+    for (const f of ['src/components/HseSheet.jsx', 'src/lib/hse.js']) {
       expect(existsSync(f), f).toBe(true);
       expect(read(f), f).toMatch(/export /);
     }
@@ -63,14 +54,12 @@ describe('Contabilidad ergonomics', () => {
 });
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-describe('restored sheets still mount and work on their own', async () => {
+describe('the HSE sheet still mounts and works on its own', async () => {
   const { act } = await import('react');
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('../src/lib/i18n.jsx');
   const { default: HseButton } = await import('../src/components/HseSheet.jsx');
-  const { default: CashSheet } = await import('../src/components/CashSheet.jsx');
-  const { default: ProfileSheet } = await import('../src/components/ProfileSheet.jsx');
   const { hseFor } = await import('../src/lib/hse.js');
   const { TASKS } = await import('../src/lib/tasks.js');
 
@@ -93,21 +82,6 @@ describe('restored sheets still mount and work on their own', async () => {
     await unmount();
   });
 
-  it('Cash sheet renders with the payments of the project', async () => {
-    const { unmount } = await mount(React.createElement(CashSheet, { total: 1000, payments: [{ id: 'p1', amount: 250, at: Date.now(), note: 'anticipo' }], onChange: () => {}, onClose: () => {} }));
-    expect(document.body.textContent).toContain('anticipo');
-    await unmount();
-  });
-
-  it('Profile sheet renders and saves through onSave', async () => {
-    let saved = null;
-    const { unmount } = await mount(React.createElement(ProfileSheet, { company: { name: 'Obras SL' }, logo: '', drive: false, onSave: async (d) => { saved = d; }, onClose: () => {} }));
-    const btn = document.querySelector('[data-testid="profile-save"]');
-    expect(btn).toBeTruthy();
-    await act(async () => btn.click());
-    expect(saved?.name).toBe('Obras SL');
-    await unmount();
-  });
 });
 
 describe('Phase 7: OLED calm (less light, less stress)', () => {
@@ -159,7 +133,6 @@ describe('Phase 7: OLED calm (less light, less stress)', () => {
 describe('Phase 8: minimalism in Gastos y Caja', () => {
   const files = {
     cash: 'src/components/workspace/CashBlock.jsx',
-    cashSheet: 'src/components/CashSheet.jsx',
     expenses: 'src/components/workspace/ExpensesBlock.jsx',
     stack: 'src/components/workspace/ReceiptStack.jsx',
     queue: 'src/components/workspace/QueueList.jsx',
@@ -176,9 +149,8 @@ describe('Phase 8: minimalism in Gastos y Caja', () => {
 
   it('no ghost (outline-only) buttons: primaries are solid brand, secondaries a soft white/5 fill', () => {
     expect(read(files.receipt)).not.toContain('variant="ghost"');
-    expect(read(files.cashSheet)).not.toContain('variant="ghost"');
     expect(read(files.cash)).toMatch(/data-testid="cash-add" className="[^"]*bg-brand[^"]*text-black/);
-    for (const f of [files.cashSheet, files.queue, files.pad]) expect(read(f), f).toMatch(/border border-white\/10 bg-white\/5/);
+    for (const f of [files.queue, files.pad]) expect(read(f), f).toMatch(/border border-white\/10 bg-white\/5/);
     expect(read(files.cash)).not.toMatch(/\bborder border-white|\bborder-2\b/); // Phase 10: the client-payments view has no borders at all
     expect(read(files.stack)).not.toMatch(/borderColor/); // the due-date tool no longer gets a gold outline
   });
@@ -188,7 +160,6 @@ describe('Phase 8: minimalism in Gastos y Caja', () => {
     expect(cash).toMatch(/space-y-1" data-testid="cash-list"/);
     expect(cash).toMatch(/data-testid=\{`cash-amount-\$\{p\.id\}`\}/);
     expect(cash).toContain('text-neutral-200');
-    expect(read(files.cashSheet)).not.toMatch(/rounded-2xl border border-white\/10" data-testid="cash-list"/);
     const stack = read(files.stack);
     expect(stack).not.toMatch(/<section[^>]*rounded-xl border/); // no card per supplier
     expect(stack).toMatch(/text-sm tabular-nums \$\{e\.amount < 0 \? 'text-brand-500' : 'text-neutral-200'\}/);
@@ -201,7 +172,6 @@ describe('Phase 8: minimalism in Gastos y Caja', () => {
     for (const f of all) expect(read(f), f).not.toMatch(/swipeToClose=\{false\}/);
     expect(read(files.pad)).toMatch(/data-swipe-close="true"/);
     expect(read(files.receipt)).toContain('<BottomSheet');
-    expect(read(files.cashSheet)).toContain('<BottomSheet');
   });
 
   it('the minimum type size is 12 px (no text-[10px]/[11px]) in every money module', () => {
