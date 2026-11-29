@@ -2,6 +2,7 @@
 // Logbook voice-editing and photo notes: the photo is a Blob in IndexedDB (never base64 / localStorage), thumbnail + full screen, edit.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Blob as NodeBlob } from 'node:buffer';
+import { readFileSync } from 'node:fs';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import App, { resetBoot } from '../src/App.jsx';
@@ -10,7 +11,8 @@ import { receiptQueue } from '../src/lib/receiptQueue.js';
 import { newProject } from '../src/lib/projects.js';
 import { IDBFactory } from 'fake-indexeddb';
 import { editNote } from '../src/components/workspace/LogBlock.jsx';
-import { createNotePhotoStore, idbNoteBackend, memoryNoteBackend, normalizeNotePhoto, notePhotosFor } from '../src/lib/notePhotos.js';
+import { createNotePhotoStore, idbNoteBackend, memoryNoteBackend, normalizeNotePhoto, notePhotosFor, prepareNotePhoto } from '../src/lib/notePhotos.js';
+import { PhotoError } from '../src/lib/photos.js';
 import { createPhotoStore, idbBackend } from '../src/lib/photoStore.js';
 import { openDb, STORE_PHOTOS, DB_VERSION } from '../src/lib/db.js';
 import { resetRegistry } from '../src/lib/priceRegistry.js';
@@ -253,6 +255,78 @@ describe('📸 photo notes', () => {
     expect(qa('wlog-note')[0].querySelector('[data-testid="wlog-text"]').textContent).toBe('Foto adjunta');
     const saved = await stored();
     expect((await notePhotosFor(p.id).get(saved.logbook[0].id)).blob).toBeInstanceOf(Blob);
+  });
+
+  it('a note WITHOUT a photo is saved exactly as before: no photo flag, no row in the note store, the photo button stays optional', async () => {
+    const p = await open(active());
+    await click(q('dock-log'));
+    expect(q('log-photo-thumb')).toBeNull();
+    expect(q('log-save')).toBeNull(); // nothing to save yet
+    await typeIntoArea(q('log-input'), 'Llegó el cemento');
+    await click(q('log-save'));
+    const saved = await stored();
+    const note = saved.logbook.find((e) => e.text === 'Llegó el cemento');
+    expect(note).toBeDefined();
+    expect(note.photo).toBeUndefined();
+    expect(await notePhotosFor(p.id).get(note.id)).toBeNull();
+    expect(prepareNotePhoto).not.toHaveBeenCalled();
+  });
+
+  it('the attached photo goes through the shared compressor (photos.js compressImage): a file that is not an image is refused there', async () => {
+    const real = await vi.importActual('../src/lib/notePhotos.js');
+    await expect(real.prepareNotePhoto(new File(['x'], 'a.txt', { type: 'text/plain' }))).rejects.toMatchObject({ code: 'type' }); // the check lives in compressImage
+    expect(readFileSync('src/lib/notePhotos.js', 'utf8')).toMatch(/import \{[^}]*compressImage[^}]*\} from '.\/photos\.js'/);
+    expect(readFileSync('src/components/Logbook.jsx', 'utf8')).toMatch(/prepareNotePhoto/); // the form uses it, it has no compressor of its own
+    expect(readFileSync('src/components/Logbook.jsx', 'utf8')).not.toMatch(/toDataURL|getContext\(/);
+  });
+
+  it('a photo that cannot be read is one visible sentence and the text note can still be saved', async () => {
+    const p = await open(active());
+    prepareNotePhoto.mockRejectedValueOnce(new PhotoError('decode'));
+    await click(q('dock-log'));
+    await pickFile(q('log-photo-input'));
+    expect(q('log-photo-error').textContent).toBe(DICT.es['photo.err.decode']);
+    expect(q('log-photo-thumb')).toBeNull();
+    await typeIntoArea(q('log-input'), 'Sin foto, solo texto');
+    await click(q('log-save'));
+    const saved = await stored();
+    const note = saved.logbook.find((e) => e.text === 'Sin foto, solo texto');
+    expect(note.photo).toBeUndefined();
+    expect(await notePhotosFor(p.id).get(note.id)).toBeNull();
+  });
+
+  it('100 % offline: with no network at all the note and its photo are saved on the device and are still there after the app is reopened', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url) => (calls.push(String(url)), Promise.reject(new TypeError('offline')))));
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      const p = await open(active());
+      await click(q('dock-log'));
+      calls.length = 0; // from here on: attaching + saving must not need the network
+      await pickFile(q('log-photo-input'));
+      await typeIntoArea(q('log-input'), 'Grieta en el muro norte');
+      await click(q('log-save'));
+      expect(calls).toEqual([]);
+      const saved = await stored();
+      const note = saved.logbook.find((e) => e.text === 'Grieta en el muro norte');
+      expect(note.photo).toBe(true);
+      // reopen the app: new mount, same device storage
+      await act(async () => root.unmount());
+      host.remove();
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await mountApp();
+      await click(q('project-card'));
+      await click(q('ws-log'));
+      await flush(30);
+      const again = qa('wlog-note').find((n) => n.textContent.includes('Grieta en el muro norte'));
+      expect(again.querySelector('[data-testid^="wlog-thumb-"]')).not.toBeNull();
+      expect((await notePhotosFor(p.id).get(note.id)).blob).toBeInstanceOf(Blob);
+    } finally {
+      delete navigator.onLine;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('dictated note + photo: the dock mic ends the dictation and the note keeps the attached photo', async () => {
