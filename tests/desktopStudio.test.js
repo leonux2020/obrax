@@ -87,6 +87,74 @@ describe('AgentChat', () => {
     expect(host.querySelectorAll('[data-role]').length).toBe(2); // and it is not a bubble
   });
 
+  it('shows which job is in context: its name, or "Todos los proyectos" when none is open (6 languages)', async () => {
+    await draw(h(AgentChat, { reply: createEchoCopilot({ delayMs: 0 }), scope: 'Casa Norte' }));
+    expect(scoped('agent-scope').textContent).toBe('Casa Norte');
+    expect(host.querySelector('[role="log"]').contains(scoped('agent-scope'))).toBe(false);
+    for (const empty of [undefined, null, '', '   ', 42]) {
+      await draw(h(AgentChat, { reply: createEchoCopilot({ delayMs: 0 }), scope: empty }));
+      expect(scoped('agent-scope').textContent, String(empty)).toBe(DICT.es['studio.chat.scope.all']);
+    }
+    expect(DICT.es['studio.chat.scope.all']).toBe('Todos los proyectos');
+    for (const lang of ['en', 'pt', 'it', 'fr', 'de']) expect(DICT[lang]['studio.chat.scope.all'], lang).toBeTruthy();
+  });
+
+  describe('microphone (dictation of the question)', () => {
+    class FakeRec {
+      constructor() { FakeRec.last = this; }
+      start() { this.onaudiostart?.(); }
+      stop() { this.onend?.(); }
+      abort() {}
+      say(text) { this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] }); }
+    }
+    afterEach(() => { delete window.SpeechRecognition; delete window.webkitSpeechRecognition; FakeRec.last = null; });
+
+    it('no SpeechRecognition: no microphone, the chat works as always', async () => {
+      delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
+      await draw(echoChat());
+      expect(scoped('agent-mic')).toBeNull();
+      expect(scoped('agent-input')).not.toBeNull();
+      expect(scoped('agent-send')).not.toBeNull();
+    });
+
+    it('with support: a 48 px button that dictates into the field in the active language and NEVER sends by itself', async () => {
+      window.SpeechRecognition = FakeRec;
+      const asked = [];
+      await draw(h(AgentChat, { reply: async (q) => { asked.push(q); return 'ok'; } }));
+      const mic = scoped('agent-mic');
+      expect(mic).not.toBeNull();
+      expect(mic.className).toMatch(/\bh-12 w-12\b/);
+      expect(mic.getAttribute('aria-label')).toBe(DICT.es['log.dictate']);
+      expect(mic.getAttribute('aria-pressed')).toBe('false');
+      await setNative(scoped('agent-input'), 'Hola');
+      await click(mic);
+      expect(FakeRec.last.lang).toBe('es-CL'); // Spanish, with the market's own locale (speechLocale)
+      expect(mic.getAttribute('aria-pressed')).toBe('true');
+      expect(mic.getAttribute('aria-label')).toBe(DICT.es['log.dictate.stop']);
+      await act(async () => FakeRec.last.say('cuánto gasté esta semana'));
+      expect(scoped('agent-input').value).toBe('Hola cuánto gasté esta semana');
+      expect(scoped('agent-send').disabled).toBe(true); // nothing is sent while listening
+      await click(mic); // stop
+      expect(mic.getAttribute('aria-pressed')).toBe('false');
+      expect(asked).toEqual([]); // reviewed by the user first
+      expect(scoped('agent-input').value).toMatch(/^Hola cuánto gasté esta semana/);
+      expect(scoped('agent-send').disabled).toBe(false);
+      await act(async () => scoped('agent-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await flush(10);
+      expect(asked).toHaveLength(1);
+      expect(scoped('agent-input').value).toBe('');
+    });
+
+    it('a denied microphone is one quiet sentence, not an error screen', async () => {
+      window.SpeechRecognition = FakeRec;
+      await draw(echoChat());
+      await click(scoped('agent-mic'));
+      await act(async () => FakeRec.last.onerror?.({ error: 'not-allowed' }));
+      expect(scoped('agent-mic-issue').textContent).toBe(DICT.es['log.dictateDenied']);
+      expect(scoped('agent-chat')).not.toBeNull();
+    });
+  });
+
   it('starts clean: an invitation, no messages, the send button waits for text', async () => {
     await draw(echoChat());
     expect(scoped('agent-empty')).not.toBeNull();
@@ -307,6 +375,15 @@ describe('App: phone interface under 1024 px, CUBRAX Studio from 1024 px, live',
     expect(q('nav-projects')).not.toBeNull();
     expect(q('desktop-layout')).toBeNull();
     expect(q('agent-chat')).toBeNull();
+  });
+
+  it('desktop: the chat header names the open job; on the phone tab it is the whole portfolio', async () => {
+    await click(q('nav-copilot'));
+    expect(q('agent-scope').textContent).toBe('Todos los proyectos');
+    await setViewport(DESKTOP);
+    expect(q('agent-scope').textContent).toBe('Todos los proyectos');
+    expect(await createProjectViaDraft('Casa Norte')).toBe(true);
+    expect(q('agent-scope').textContent).toBe('Casa Norte');
   });
 
   it('phone: the bottom bar has a Copiloto tab (icon + one word, >= 48 px) that opens the SAME chat with its privacy notice, and the other tabs still work', async () => {

@@ -2,8 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
 import { COPILOT_LIMITS, cleanReply, copilotErrorKey, createEchoCopilot } from '../lib/copilot.js';
 import { sanitizeText } from '../lib/sanitize.js';
+import { useDictation } from '../lib/useDictation.js';
 
 const ECHO = createEchoCopilot();
+
+const MicIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="mic">
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </svg>
+);
 
 const SendIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="send">
@@ -18,8 +26,8 @@ const SendIcon = () => (
  * of the job); without one the panel falls back to the "Analizando..." echo. A failure of the agent (no key, quota, no network...) is a quiet sentence of the
  * panel, never an error screen, and it is not part of the conversation that travels with the next question.
  */
-export default function AgentChat({ reply = ECHO, className = '' }) {
-  const { t, lang } = useI18n();
+export default function AgentChat({ reply = ECHO, className = '', scope = null }) {
+  const { t, lang, locale } = useI18n();
   const [messages, setMessages] = useState([]); // { id, role: 'user' | 'agent', text }
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -28,6 +36,12 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
   const pending = useRef(null); // the AbortController of the question in flight
   const end = useRef(null);
   const text = sanitizeText(draft, COPILOT_LIMITS.inputChars).trim();
+  const draftRef = useRef('');
+  draftRef.current = draft;
+  const scopeName = typeof scope === 'string' && scope.trim() ? scope.trim() : t('studio.chat.scope.all'); // the job in context, or the whole portfolio
+  // The same dictation engine as the logbook (lib/useDictation.js): the words land in the field for the user to review; nothing is sent by itself.
+  const mic = useDictation({ lang, locale, getText: () => draftRef.current, onText: (full) => setDraft(sanitizeText(full, COPILOT_LIMITS.inputChars)) });
+  const micIssue = mic.issue ? { denied: 'log.dictateDenied', unsupported: 'log.dictateUnsupported', network: 'log.dictateNetwork' }[mic.issue] || 'log.dictateError' : '';
 
   useEffect(() => {
     alive.current = true; // (re-armed on purpose: React's strict mode runs the cleanup once before the real mount)
@@ -44,7 +58,7 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
 
   const send = async (event) => {
     event?.preventDefault();
-    if (!text || thinking) return; // empty / blank: nothing to send; one question at a time
+    if (!text || thinking || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
     push('user', text);
     setDraft('');
     setThinking(true);
@@ -66,6 +80,9 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
 
   return (
     <section aria-label={t('studio.copilot')} data-testid="agent-chat" className={`flex min-h-0 flex-col ${className}`}>
+      <p className="shrink-0 truncate px-4 pt-2 text-xs font-light text-neutral-400" data-testid="agent-scope">
+        {scopeName}
+      </p>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3" data-testid="agent-scroll">
         <ol role="log" aria-live="polite" aria-label={t('studio.chat.history')} className="flex flex-col gap-3">
           {messages.length === 0 && (
@@ -101,6 +118,11 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
       <p className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-neutral-400" data-testid="agent-privacy">
         {t('studio.chat.privacy')}
       </p>
+      {micIssue && (
+        <p role="status" className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-red-400/90" data-testid="agent-mic-issue">
+          {t(micIssue)}
+        </p>
+      )}
       <form onSubmit={send} className="flex shrink-0 items-center gap-2 px-3 pb-4 pt-2" data-testid="agent-form">
         <input
           type="text"
@@ -114,9 +136,21 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
           data-testid="agent-input"
           className="min-h-[48px] min-w-0 flex-1 rounded-full bg-white/5 px-4 text-sm font-light text-neutral-100 placeholder:text-neutral-400"
         />
+        {mic.supported && (
+          <button
+            type="button"
+            onClick={mic.toggle}
+            aria-pressed={mic.listening}
+            aria-label={mic.listening ? t('log.dictate.stop') : t('log.dictate')}
+            data-testid="agent-mic"
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition active:scale-95 active:opacity-70 ${mic.listening ? 'bg-brand/20 text-brand' : 'bg-white/5 text-neutral-300'}`}
+          >
+            <MicIcon />
+          </button>
+        )}
         <button
           type="submit"
-          disabled={!text || thinking}
+          disabled={!text || thinking || mic.listening}
           aria-label={t('studio.chat.send')}
           data-testid="agent-send"
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-black transition active:scale-95 active:opacity-70 disabled:opacity-30"

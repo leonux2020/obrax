@@ -1145,6 +1145,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   );
   const editing = sheet?.type === 'edit' ? projects?.find((p) => p.id === sheet.id) : null;
   const navActive = tab;
+  const scopeName = (active ?? draftProject)?.draft?.project?.name || null; // the job the Copilot is looking at (null = the whole portfolio)
   const shownTab = desktop && tab === 'copilot' ? 'projects' : tab; // the desktop has no Copiloto tab (it is its right column): a tab left open on a phone shows the projects
   // The Copilot of CUBRAX Studio: Gemini with the user's own key + the local data of what is on screen. The data is read at the moment of every question from this
   // ref (the projects the app holds = what it loaded from / saves to IndexedDB, plus the edits not yet written), so the agent never answers from a stale copy.
@@ -1235,7 +1236,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   ) : shownTab === 'copilot' ? (
     // phone: the same chat and the same agent as the desktop column, as a screen between the top bar and the bottom navigation (the bar is ~4.5 rem + safe area)
     <main data-testid="copilot-screen" className="flex h-[calc(100dvh-4.5rem-max(0.5rem,env(safe-area-inset-bottom)))] flex-col bg-black">
-      <AgentChat reply={copilotReply} className="flex-1" />
+      <AgentChat reply={copilotReply} scope={scopeName} className="flex-1" />
     </main>
   ) : tab === 'accounting' ? (
     <GlobalAccounting projects={projects} onOpenProject={openProject} onExportGlobal={submitGlobalRendition} />
@@ -1280,6 +1281,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
             <DesktopLayout
               banner={<Header pwa={pwa} />}
               copilotReply={copilotReply}
+              copilotScope={scopeName}
               projects={projects ?? []}
               openId={active?.id ?? null}
               tab={shownTab}

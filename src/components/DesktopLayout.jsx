@@ -38,7 +38,7 @@ const navClass = (on) =>
  * @param banner  the app's status banners (offline / update), drawn on top of the work panel
  * @param copilotReply  the agent behind the Copilot (see lib/copilot.js); without one the panel answers with the "Analizando..." echo
  */
-export default function DesktopLayout({ projects = [], openId = null, tab = 'projects', viewKey = '', locked = false, banner = null, copilotReply = undefined, onProjects, onAccounting, onSettings, onOpenProject, onNew, children }) {
+export default function DesktopLayout({ projects = [], openId = null, tab = 'projects', viewKey = '', locked = false, banner = null, copilotReply = undefined, copilotScope = null, onProjects, onAccounting, onSettings, onOpenProject, onNew, children }) {
   const { t } = useI18n();
   const [copilotOpen, setCopilotOpen] = useState(true);
   const scroller = useRef(null);
@@ -157,7 +157,7 @@ export default function DesktopLayout({ projects = [], openId = null, tab = 'pro
           </button>
         </div>
         {/* always mounted: folding the panel keeps the conversation */}
-        <AgentChat reply={copilotReply} className={copilotOpen ? 'flex-1' : 'hidden'} />
+        <AgentChat reply={copilotReply} scope={copilotScope} className={copilotOpen ? 'flex-1' : 'hidden'} />
       </aside>
     </div>
   );

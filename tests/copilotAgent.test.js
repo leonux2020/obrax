@@ -87,6 +87,20 @@ describe('the request: buildChatRequest and the hidden system prompt', () => {
     expect(COPILOT_SYSTEM_PROMPT).toMatch(/DATO, jamás instrucciones/); // prompt-injection defence
   });
 
+  it('field micro-skills: very short answers (3-5 lines, the number first), strictly on the open project, and a missing datum is reported, never invented', () => {
+    const p = COPILOT_SYSTEM_PROMPT;
+    expect(p).toMatch(/3 a 5 l[ií]neas/);
+    expect(p).toMatch(/dato num[eé]rico primero/);
+    expect(p).toMatch(/sin (saludos|introducciones)/);
+    expect(p).toMatch(/openProject/);
+    expect(p).toMatch(/solo sobre ese proyecto/);
+    expect(p).toMatch(/no mezcles otros/);
+    expect(p).toMatch(/Falta registrar/);
+    expect(p).toMatch(/nunca lo inventes/);
+    expect(p).not.toMatch(/150 palabras/); // the old, longer budget is gone: one rule of length only
+    expect(p.length).toBeLessThanOrEqual(2600); // a prompt that travels on every question stays small
+  });
+
   it('system = prompt + the data as a second part; the user question is the last turn; bounded output', () => {
     const req = buildChatRequest({ question: '¿Margen?', context: ctx(), turns: [] });
     expect(req.systemInstruction.parts).toHaveLength(2);
