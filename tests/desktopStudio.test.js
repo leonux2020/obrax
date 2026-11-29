@@ -99,6 +99,102 @@ describe('AgentChat', () => {
     for (const lang of ['en', 'pt', 'it', 'fr', 'de']) expect(DICT[lang]['studio.chat.scope.all'], lang).toBeTruthy();
   });
 
+  describe('camera (one compressed photo with the question)', () => {
+    const JPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//AAAA';
+    const file = () => new File(['x'], 'foto.jpg', { type: 'image/jpeg' });
+    const pick = async (f = file()) => {
+      const input = scoped('agent-photo-input');
+      Object.defineProperty(input, 'files', { value: [f], configurable: true });
+      await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+      await flush(10);
+    };
+    const submit = async () => {
+      await act(async () => scoped('agent-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await flush(10);
+    };
+    const mount = async (over = {}) => {
+      const seen = { compress: [], asked: [] };
+      const compress = async (f, now, env) => (seen.compress.push({ f, env }), { dataUrl: JPG, width: 10, height: 8 });
+      await draw(h(AgentChat, { reply: async (text, o) => (seen.asked.push({ text, ...o, history: JSON.parse(JSON.stringify(o.history)) }), 'ok'), compress, ...over }));
+      return seen;
+    };
+
+    it('a 48 px camera button next to the microphone opens a hidden image input (camera first)', async () => {
+      await mount();
+      const btn = scoped('agent-camera');
+      expect(btn.className).toMatch(/\bh-12 w-12\b/);
+      expect(btn.className).toMatch(/active:scale-95/);
+      expect(btn.getAttribute('aria-label')).toBe(DICT.es['photo.camera']);
+      const input = scoped('agent-photo-input');
+      expect(input.type).toBe('file');
+      expect(input.getAttribute('accept')).toBe('image/*');
+      expect(input.getAttribute('capture')).toBe('environment');
+      expect(input.className).toContain('hidden');
+    });
+
+    it('picking a photo compresses it with the shared compressor (no date stamp), shows a small preview and lets you remove it', async () => {
+      const seen = await mount();
+      expect(scoped('agent-photo-thumb')).toBeNull();
+      expect(scoped('agent-send').disabled).toBe(true);
+      await pick();
+      expect(seen.compress).toHaveLength(1);
+      expect(seen.compress[0].env).toMatchObject({ stamp: false });
+      expect(scoped('agent-photo-thumb').getAttribute('src')).toBe(JPG);
+      expect(scoped('agent-send').disabled).toBe(false); // a photo alone can be sent
+      const rm = scoped('agent-photo-remove');
+      expect(rm.getAttribute('aria-label')).toBe(DICT.es['photo.delete']);
+      expect(rm.className).toMatch(/active:scale-95/);
+      await click(rm);
+      expect(scoped('agent-photo-thumb')).toBeNull();
+      expect(scoped('agent-send').disabled).toBe(true);
+      expect(scoped('agent-photo-input').value).toBe('');
+    });
+
+    it('sending hands the photo to the agent, clears it, and the conversation keeps no base64', async () => {
+      const seen = await mount();
+      await pick();
+      await setNative(scoped('agent-input'), '¿Qué ves?');
+      await submit();
+      expect(seen.asked).toHaveLength(1);
+      expect(seen.asked[0]).toMatchObject({ text: '¿Qué ves?', image: JPG });
+      expect(scoped('agent-photo-thumb')).toBeNull(); // cleared after sending
+      expect(scoped('agent-input').value).toBe('');
+      const mine = host.querySelector('[data-role="user"]');
+      expect(mine.textContent).toContain('¿Qué ves?');
+      expect(mine.textContent).toContain(DICT.es['studio.chat.photo.sent']);
+      expect(host.innerHTML).not.toContain('base64');
+      await setNative(scoped('agent-input'), '¿Es grave?');
+      await submit();
+      expect(seen.asked[1].image).toBeUndefined(); // the photo did not stay for the next question
+      expect(JSON.stringify(seen.asked[1].history)).not.toContain('base64');
+      expect(seen.asked[1].history.map((m) => m.text)).toEqual(['¿Qué ves?', 'ok']);
+    });
+
+    it('a photo with no text is sent on its own', async () => {
+      const seen = await mount();
+      await pick();
+      await submit();
+      expect(seen.asked).toHaveLength(1);
+      expect(seen.asked[0]).toMatchObject({ text: '', image: JPG });
+      expect(host.querySelector('[data-role="user"]').textContent).toBe(DICT.es['studio.chat.photo.sent']);
+    });
+
+    it('a file that cannot be read is one quiet sentence; the chat keeps working', async () => {
+      const { PhotoError } = await import('../src/lib/photos.js');
+      await mount({ compress: async () => { throw new PhotoError('decode'); } });
+      await pick();
+      expect(scoped('agent-photo-issue').textContent).toBe(DICT.es['photo.err.decode']);
+      expect(scoped('agent-photo-thumb')).toBeNull();
+      expect(scoped('agent-input')).not.toBeNull();
+    });
+
+    it('it reuses the photo pipeline of the app: no canvas / compressor of its own in the chat', () => {
+      const src = read('components/AgentChat.jsx');
+      expect(src).toMatch(/import \{[^}]*compressImage[^}]*\} from '..\/lib\/photos\.js'/);
+      expect(src).not.toMatch(/createElement\('canvas'\)|toDataURL|getContext\(/);
+    });
+  });
+
   describe('microphone (dictation of the question)', () => {
     class FakeRec {
       constructor() { FakeRec.last = this; }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
 import { COPILOT_LIMITS, cleanReply, copilotErrorKey, createEchoCopilot } from '../lib/copilot.js';
 import { sanitizeText } from '../lib/sanitize.js';
+import { PhotoError, compressImage } from '../lib/photos.js';
 import { useDictation } from '../lib/useDictation.js';
 
 const ECHO = createEchoCopilot();
@@ -19,6 +20,13 @@ const BackIcon = () => (
   </svg>
 );
 
+const CameraIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="camera">
+    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
+    <circle cx="12" cy="13" r="3" />
+  </svg>
+);
+
 const SendIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="send">
     <path d="M12 19V5" />
@@ -31,12 +39,18 @@ const SendIcon = () => (
  * `reply(text, { t, lang, history, signal })` is the whole connection to the agent (see lib/copilot.js): the app hands it the Gemini agent (BYOK + the local data
  * of the job); without one the panel falls back to the "Analizando..." echo. A failure of the agent (no key, quota, no network...) is a quiet sentence of the
  * panel, never an error screen, and it is not part of the conversation that travels with the next question.
+ * One photo can go with a question: it is shrunk on the device by the photo pipeline of the app (`compress` = photos.js compressImage, no date stamp), shown as a
+ * small preview, handed to the agent as `image` (a data URL) and dropped when sent: the history keeps the text only, never the picture.
  */
-export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null }) {
+export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage }) {
   const { t, lang, locale } = useI18n();
   const [messages, setMessages] = useState([]); // { id, role: 'user' | 'agent', text }
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [photo, setPhoto] = useState(null); // { dataUrl }: the compressed photo waiting for its question
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState(''); // i18n key of the quiet sentence
+  const fileRef = useRef(null);
   const seq = useRef(0);
   const alive = useRef(true);
   const pending = useRef(null); // the AbortController of the question in flight
@@ -60,20 +74,39 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     end.current?.scrollIntoView?.({ block: 'end' }); // the newest message is always in sight
   }, [messages, thinking]);
 
-  const push = (role, body, error = false) => setMessages((list) => [...list, { id: (seq.current += 1), role, text: body, ...(error ? { error: true } : {}) }].slice(-COPILOT_LIMITS.historyMessages));
+  const push = (role, body, error = false, withPhoto = false) =>
+    setMessages((list) => [...list, { id: (seq.current += 1), role, text: body, ...(error ? { error: true } : {}), ...(withPhoto ? { photo: true } : {}) }].slice(-COPILOT_LIMITS.historyMessages));
+
+  const pickPhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = ''; // the same picture can be chosen again
+    if (!file) return;
+    setPhotoError('');
+    setPhotoBusy(true);
+    try {
+      const done = await compress(file, Date.now(), { stamp: false }); // evidence photos are stamped with the date; a picture sent to the AI is not
+      if (alive.current) setPhoto(typeof done?.dataUrl === 'string' && done.dataUrl ? { dataUrl: done.dataUrl } : null);
+    } catch (err) {
+      if (alive.current) setPhotoError(err instanceof PhotoError ? `photo.err.${err.code}` : 'photo.err.decode');
+    } finally {
+      if (alive.current) setPhotoBusy(false);
+    }
+  };
 
   const send = async (event) => {
     event?.preventDefault();
-    if (!text || thinking || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
-    push('user', text);
+    if ((!text && !photo) || thinking || photoBusy || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
+    const image = photo?.dataUrl;
+    push('user', text, false, Boolean(image));
     setDraft('');
+    setPhoto(null); // the photo belongs to THIS question only: it never stays in the panel nor in the history
     setThinking(true);
     const ctl = new AbortController();
     pending.current = ctl;
     let answer = '';
     let failure = null;
     try {
-      answer = cleanReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal }));
+      answer = cleanReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, ...(image ? { image } : {}) }));
     } catch (err) {
       failure = err; // a failing agent never breaks the panel: it says so, quietly
     }
@@ -113,6 +146,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
                 }`}
               >
                 {m.text}
+                {m.photo && <span className="block text-xs font-light text-neutral-300">{t('studio.chat.photo.sent')}</span>}
               </p>
             </li>
           ))}
@@ -131,12 +165,32 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
       <p className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-neutral-400" data-testid="agent-privacy">
         {t('studio.chat.privacy')}
       </p>
-      {micIssue && (
-        <p role="status" className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-red-400/90" data-testid="agent-mic-issue">
-          {t(micIssue)}
+      {(photoError || micIssue) && (
+        <p role="status" className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-red-400/90" data-testid={photoError ? 'agent-photo-issue' : 'agent-mic-issue'}>
+          {t(photoError || micIssue)}
         </p>
       )}
-      <form onSubmit={send} className="flex shrink-0 items-center gap-2 px-3 pb-4 pt-2" data-testid="agent-form">
+      {(photo || photoBusy) && (
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-2" data-testid="agent-photo-preview">
+          {photo ? (
+            <>
+              <img src={photo.dataUrl} alt="" width={48} height={48} decoding="async" draggable="false" data-testid="agent-photo-thumb" className="h-12 w-12 rounded-xl bg-white/5 object-cover" />
+              <button
+                type="button"
+                onClick={() => setPhoto(null)}
+                aria-label={t('photo.delete')}
+                data-testid="agent-photo-remove"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-lg font-light text-neutral-300 transition active:scale-95 active:opacity-70"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </>
+          ) : (
+            <p className="text-xs font-light text-neutral-400">{t('photo.processing')}</p>
+          )}
+        </div>
+      )}
+      <form onSubmit={send} className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-4 pt-2" data-testid="agent-form">
         <input
           type="text"
           value={draft}
@@ -147,29 +201,42 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
           autoComplete="off"
           lang={lang}
           data-testid="agent-input"
-          className="min-h-[48px] min-w-0 flex-1 rounded-full bg-white/5 px-4 text-sm font-light text-neutral-100 placeholder:text-neutral-400"
+          className="min-h-[48px] min-w-[9rem] flex-1 basis-0 rounded-full bg-white/5 px-4 text-sm font-light text-neutral-100 placeholder:text-neutral-400"
         />
-        {mic.supported && (
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {mic.supported && (
+            <button
+              type="button"
+              onClick={mic.toggle}
+              aria-pressed={mic.listening}
+              aria-label={mic.listening ? t('log.dictate.stop') : t('log.dictate')}
+              data-testid="agent-mic"
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition active:scale-95 active:opacity-70 ${mic.listening ? 'bg-brand/20 text-brand' : 'bg-white/5 text-neutral-300'}`}
+            >
+              <MicIcon />
+            </button>
+          )}
+          <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={pickPhoto} className="hidden" data-testid="agent-photo-input" tabIndex={-1} aria-hidden="true" />
           <button
             type="button"
-            onClick={mic.toggle}
-            aria-pressed={mic.listening}
-            aria-label={mic.listening ? t('log.dictate.stop') : t('log.dictate')}
-            data-testid="agent-mic"
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition active:scale-95 active:opacity-70 ${mic.listening ? 'bg-brand/20 text-brand' : 'bg-white/5 text-neutral-300'}`}
+            onClick={() => fileRef.current?.click()}
+            disabled={thinking || photoBusy}
+            aria-label={t('photo.camera')}
+            data-testid="agent-camera"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/5 text-neutral-300 transition active:scale-95 active:opacity-70 disabled:opacity-30"
           >
-            <MicIcon />
+            <CameraIcon />
           </button>
-        )}
-        <button
-          type="submit"
-          disabled={!text || thinking || mic.listening}
-          aria-label={t('studio.chat.send')}
-          data-testid="agent-send"
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-black transition active:scale-95 active:opacity-70 disabled:opacity-30"
-        >
-          <SendIcon />
-        </button>
+          <button
+            type="submit"
+            disabled={(!text && !photo) || thinking || photoBusy || mic.listening}
+            aria-label={t('studio.chat.send')}
+            data-testid="agent-send"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-black transition active:scale-95 active:opacity-70 disabled:opacity-30"
+          >
+            <SendIcon />
+          </button>
+        </div>
       </form>
     </section>
   );

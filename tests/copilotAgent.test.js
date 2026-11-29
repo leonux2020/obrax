@@ -191,6 +191,71 @@ describe('the agent: createGeminiCopilot (BYOK)', () => {
     expect(calls[0].body.systemInstruction.parts).toHaveLength(1);
   });
 
+  describe('a photo with the question (multimodal)', () => {
+    const IMG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//AAAA';
+    const DATA = IMG.split(',')[1];
+    const spy = (reply = 'Veo una fisura.') => {
+      const calls = [];
+      const fetchImpl = geminiFetch((url, init) => (calls.push({ url: String(url), init, body: JSON.parse(init.body) }), geminiReply(reply)));
+      return { calls, ask: createGeminiCopilot({ fetchImpl, getContext: () => ctx() }) };
+    };
+
+    it('buildChatRequest: image first, then the question, as inlineData (mimeType + base64); no image = exactly as before', () => {
+      const req = buildChatRequest({ question: '¿Qué ves?', context: ctx(), turns: [], image: { mime: 'image/jpeg', data: DATA } });
+      expect(req.contents.at(-1)).toEqual({ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: DATA } }, { text: '¿Qué ves?' }] });
+      expect(buildChatRequest({ question: 'a', turns: [] }).contents.at(-1).parts).toEqual([{ text: 'a' }]);
+      expect(buildChatRequest({ question: '', turns: [], image: { mime: 'image/jpeg', data: DATA } }).contents.at(-1).parts).toEqual([{ inlineData: { mimeType: 'image/jpeg', data: DATA } }]);
+    });
+
+    it('the photo travels as inlineData to Google with the key in the header only (no key in the URL, same hardened fetch)', async () => {
+      const { calls, ask } = spy();
+      expect(await ask('¿Qué ves?', { image: IMG })).toBe('Veo una fisura.');
+      const { url, init, body: req } = calls[0];
+      expect(url).not.toMatch(/[?&]key=/);
+      expect(init.headers['x-goog-api-key']).toBe(TEST_KEY);
+      expect(init).toMatchObject({ credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+      expect(req.contents.at(-1).parts).toEqual([{ inlineData: { mimeType: 'image/jpeg', data: DATA } }, { text: '¿Qué ves?' }]);
+      expect(req.systemInstruction.parts[1].text).toContain('Casa Norte'); // the data of the job still goes along
+      expect(JSON.stringify(req)).not.toContain(TEST_KEY);
+    });
+
+    it('a photo alone (no text) is a valid question; blank text and no photo is still nothing', async () => {
+      const { calls, ask } = spy();
+      expect(await ask('  ', { image: IMG })).toBe('Veo una fisura.');
+      expect(calls[0].body.contents.at(-1).parts).toEqual([{ inlineData: { mimeType: 'image/jpeg', data: DATA } }]);
+      expect(await ask('   ')).toBe('');
+      expect(calls).toHaveLength(1);
+    });
+
+    it('a bad or oversized image is refused BEFORE anything is sent', async () => {
+      const { calls, ask } = spy();
+      for (const bad of ['hola', 'data:text/plain;base64,AAAA', 'data:image/gif;base64,AAAA', 42, {}]) await expect(ask('x', { image: bad })).rejects.toMatchObject({ code: 'bad_image' });
+      await expect(ask('x', { image: `data:image/jpeg;base64,${'A'.repeat(COPILOT_LIMITS.imageChars + 4)}` })).rejects.toMatchObject({ code: 'too_large' });
+      expect(calls).toHaveLength(0);
+      expect(copilotErrorKey({ code: 'bad_image' })).toBe('studio.chat.err.unreadable');
+      expect(copilotErrorKey({ code: 'too_large' })).toBe('studio.chat.err.unreadable');
+    });
+
+    it('the next question carries only the TEXT of the conversation: the base64 never comes back', async () => {
+      const { calls, ask } = spy();
+      await ask('¿Qué ves?', { image: IMG });
+      const history = [{ role: 'user', text: '¿Qué ves?', photo: true }, { role: 'agent', text: 'Veo una fisura.' }];
+      await ask('¿Es grave?', { history });
+      const second = JSON.stringify(calls[1].body);
+      expect(second).not.toContain('inlineData');
+      expect(second).not.toContain(DATA);
+      expect(calls[1].body.contents.map((c) => c.parts.map((p) => Object.keys(p)[0]).join())).toEqual(['text', 'text', 'text']);
+    });
+
+    it('the hidden prompt asks for a short look at construction details, faults and control questions', () => {
+      expect(COPILOT_SYSTEM_PROMPT).toMatch(/foto/i);
+      expect(COPILOT_SYSTEM_PROMPT).toMatch(/detalles constructivos/);
+      expect(COPILOT_SYSTEM_PROMPT).toMatch(/fallos/);
+      expect(COPILOT_SYSTEM_PROMPT).toMatch(/preguntas de control/);
+      expect(COPILOT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(2600);
+    });
+  });
+
   it('a blank question sends nothing', async () => {
     const { calls, ask } = agent(() => geminiReply('ok'));
     expect(await ask('   \u0000 ')).toBe('');
