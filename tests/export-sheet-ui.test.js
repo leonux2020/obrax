@@ -82,3 +82,93 @@ describe('Esporta sheet', () => {
     expect(q('export-drive')).toBeNull();
   });
 });
+
+describe('two clear groups: PDFs to share (offline) and cloud backup', () => {
+  const click = (id) => act(async () => q(id).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+
+  it('the share group holds client, tech and the new Bitácora PDF; the cloud group holds Drive then Sheets; every old test id is still there', async () => {
+    await mount('es', { hasLogs: true });
+    const share = q('export-group-share');
+    const cloud = q('export-group-cloud');
+    expect(share).not.toBeNull();
+    expect(cloud).not.toBeNull();
+    expect([...share.querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-client', 'export-tech', 'export-logbook']);
+    expect([...cloud.querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-drive', 'export-xlsx']);
+    expect(share.compareDocumentPosition(cloud) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // PDFs first, cloud below
+    expect(share.textContent).toContain('Compartir PDF (offline)');
+    expect(cloud.textContent).toContain('Respaldo en la nube');
+    expect(q('export-logbook').textContent).toContain('PDF Bitácora');
+  });
+
+  it('quiet headings: no borders, no dividers, no heavy type; the client PDF is still the only highlighted card', async () => {
+    await mount('es', { hasLogs: true });
+    for (const id of ['export-group-share', 'export-group-cloud']) {
+      const g = q(id);
+      expect(g.outerHTML).not.toMatch(/divide-|<hr/);
+      const heading = g.querySelector('h3');
+      expect(heading, id).not.toBeNull();
+      expect(heading.className).not.toMatch(/\bborder|font-(bold|semibold|extrabold|black)|bg-gray/);
+      expect(heading.className).toContain('text-neutral-400');
+    }
+    expect(q('export-logbook').className).toContain('border-white/10');
+    expect(q('export-logbook').className).not.toMatch(/border-brand/);
+    expect(q('export-logbook').className).toContain('min-h-[72px]');
+    expect(document.querySelectorAll('[data-primary="true"]')).toHaveLength(1);
+    expect(q('export-xlsx').className).toContain('border-white/10'); // secondary
+    expect(q('export-xlsx').innerHTML).not.toMatch(/text-brand/);
+  });
+
+  it('PDF Bitácora has its own thin outline icon, different from the others, and no emoji', async () => {
+    await mount('es', { hasLogs: true });
+    const svg = q('export-logbook').querySelector('svg[data-outline-icon="true"]');
+    expect(svg).not.toBeNull();
+    expect(svg.getAttribute('fill')).toBe('none');
+    expect(svg.getAttribute('stroke')).toBe('currentColor');
+    expect(q('export-logbook').textContent).not.toMatch(EMOJI);
+    const shapes = ['export-client', 'export-tech', 'export-xlsx', 'export-drive', 'export-logbook'].map((id) => q(id).querySelector('svg').innerHTML);
+    expect(new Set(shapes).size).toBe(5);
+  });
+
+  it('with notes the Bitácora button is enabled and asks for the "logbook" export; without notes it is disabled and does nothing', async () => {
+    const calls = [];
+    const onExport = async (kind) => (calls.push(kind), 'shared');
+    await mount('es', { hasLogs: true, onExport });
+    expect(q('export-logbook').disabled).toBe(false);
+    await click('export-logbook');
+    expect(calls).toEqual(['logbook']);
+
+    calls.length = 0;
+    await mount('es', { hasLogs: false, onExport });
+    expect(q('export-logbook').disabled).toBe(true);
+    await click('export-logbook');
+    expect(calls).toEqual([]);
+    expect(q('export-error')).toBeNull(); // disabled cleanly, no error
+    await mount('es', { onExport }); // the prop is optional: old callers get a disabled button, nothing breaks
+    expect(q('export-logbook').disabled).toBe(true);
+  });
+
+  it('the Bitácora PDF does not need a complete quote and is disabled while another export runs', async () => {
+    await mount('es', { hasLogs: true, canPdf: false });
+    expect(q('export-client').disabled).toBe(true);
+    expect(q('export-tech').disabled).toBe(true);
+    expect(q('export-logbook').disabled).toBe(false);
+    let release;
+    const onExport = () => new Promise((resolve) => (release = resolve));
+    await mount('es', { hasLogs: true, onExport });
+    await click('export-tech');
+    expect(q('export-logbook').disabled).toBe(true); // busy
+    await act(async () => release('cancelled'));
+    expect(q('export-logbook').disabled).toBe(false);
+  });
+
+  it('the new texts exist in the 6 languages, differ from Spanish (except where identical by nature) and the hint stays short', () => {
+    for (const l of ['es', 'en', 'pt', 'fr', 'it', 'de'])
+      for (const k of ['logbook', 'logbookHint', 'groupShare', 'groupCloud']) {
+        const s = DICT[l][`ws.export.${k}`];
+        expect(typeof s, `${l}:${k}`).toBe('string');
+        expect(s.length, `${l}:${k}`).toBeGreaterThan(0);
+        if (l !== 'es') expect(s, `${l}:${k}`).not.toBe(DICT.es[`ws.export.${k}`]);
+      }
+    for (const l of ['es', 'en', 'pt', 'fr', 'it', 'de']) expect(DICT[l]['ws.export.logbookHint'].length, l).toBeLessThanOrEqual(80);
+  });
+});

@@ -314,6 +314,20 @@ describe('ProjectWorkspace: three zones', () => {
     expect(q('export-sheet')).not.toBeNull();
   });
 
+  it('the export sheet of a project without notes: PDF Bitácora is there but disabled; the other buttons are intact', async () => {
+    await mount({ initial: mk() });
+    await click(q('ws-export'));
+    expect(q('export-logbook')).not.toBeNull();
+    expect(q('export-logbook').disabled).toBe(true);
+    expect(['export-client', 'export-tech', 'export-xlsx'].map((id) => !!q(id))).toEqual([true, true, true]);
+  });
+
+  it('the export sheet of a project with notes: PDF Bitácora is enabled', async () => {
+    await mount({ initial: mk({ logbook: [{ id: 'n1', at: Date.now(), text: 'Llegó el cemento' }] }) });
+    await click(q('ws-export'));
+    expect(q('export-logbook').disabled).toBe(false);
+  });
+
   it('the dock has 3 columns on desktop (no Copiloto) and 4 on the phone (Bitácora, Cámara, Boleta, Copiloto)', async () => {
     const dock = (provider) => act(async () => {
       const el = React.createElement(Dock, { onOpen: () => {} });

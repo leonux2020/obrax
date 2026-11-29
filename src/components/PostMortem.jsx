@@ -191,7 +191,7 @@ export default function PostMortem({ project, parent = null, company, photos, se
         </div>
       </div>
 
-      {exporting && <ExportSheet canPdf={result.valid} onExport={exportDoc} onClose={() => setExporting(false)} />}
+      {exporting && <ExportSheet canPdf={result.valid} onExport={exportDoc} hasLogs={(project.logbook || []).length > 0} onClose={() => setExporting(false)} />}
       {confirmNode}
     </main>
   );

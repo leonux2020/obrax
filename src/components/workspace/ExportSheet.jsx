@@ -1,21 +1,26 @@
 import { useState } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
 import BottomSheet from '../BottomSheet.jsx';
-import { CloudUploadIcon, FileCogIcon, FileSignatureIcon, TableIcon } from './icons.jsx';
+import { BookOpenIcon, CloudUploadIcon, FileCogIcon, FileSignatureIcon, TableIcon } from './icons.jsx';
 
-const OPTIONS = [
+// Two quiet groups, separated by space (no lines): PDFs to share (they work offline) and the cloud backup.
+const SHARE = [
   ['client', FileSignatureIcon, 'ws.export.client', 'ws.export.clientHint'],
   ['tech', FileCogIcon, 'ws.export.tech', 'ws.export.techHint'],
-  ['xlsx', TableIcon, 'ws.export.xlsx', 'ws.export.xlsxHint'],
+  ['logbook', BookOpenIcon, 'ws.export.logbook', 'ws.export.logbookHint'],
 ];
 
 // Hierarchy: ONLY the client PDF (the one that closes the deal) is highlighted; the rest stay neutral and secondary.
 const CARD = 'flex min-h-[72px] w-full items-center gap-3 rounded-2xl border px-4 text-left transition active:scale-[0.99] disabled:opacity-40';
 const NEUTRAL = 'border-white/10 active:border-white/40';
 const PRIMARY = 'border-brand active:border-brand-light';
+const HEADING = 'px-1 text-xs font-light text-neutral-400';
 
-/** Export bottom sheet: three clear documents. `onExport(kind)` resolves to 'shared' | 'downloaded' | 'cancelled' or throws. */
-export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false }) {
+/**
+ * Export bottom sheet. `onExport(kind)` resolves to 'shared' | 'downloaded' | 'cancelled' or throws.
+ * `hasLogs`: the project has Bitácora notes (without them the Bitácora PDF is disabled; optional, so older callers still work).
+ */
+export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false, hasLogs = false }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(false);
@@ -34,51 +39,71 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
     }
   };
 
+  const off = (kind) => Boolean(busy) || (kind === 'logbook' ? !hasLogs : kind !== 'xlsx' && !canPdf); // the Bitácora needs notes, not a complete quote
+
   return (
     <BottomSheet title={t('ws.export.title')} onClose={onClose}>
-      <ul className="mt-3 space-y-2" data-testid="export-sheet">
-        {OPTIONS.map(([kind, Icon, label, hint]) => {
-          const disabled = Boolean(busy) || (kind !== 'xlsx' && !canPdf);
-          return (
-            <li key={kind}>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => run(kind)}
-                data-testid={`export-${kind}`}
-                data-primary={kind === 'client' ? 'true' : undefined}
-                className={`${CARD} ${kind === 'client' ? PRIMARY : NEUTRAL}`}
-              >
-                <Icon size={28} className="text-neutral-400" />
-                <span className="min-w-0 flex-1">
-                  <span className={`block text-base font-semibold ${kind === 'client' ? 'text-brand' : ''}`}>
-                    {busy === kind ? t('pdf.generating') : t(label)}
+      <div className="mt-3 space-y-6" data-testid="export-sheet">
+        <section data-testid="export-group-share">
+          <h3 className={HEADING}>{t('ws.export.groupShare')}</h3>
+          <ul className="mt-2 space-y-2">
+            {SHARE.map(([kind, Icon, label, hint]) => (
+              <li key={kind}>
+                <button
+                  type="button"
+                  disabled={off(kind)}
+                  onClick={() => run(kind)}
+                  data-testid={`export-${kind}`}
+                  data-primary={kind === 'client' ? 'true' : undefined}
+                  className={`${CARD} ${kind === 'client' ? PRIMARY : NEUTRAL}`}
+                >
+                  <Icon size={28} className="text-neutral-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-base font-semibold ${kind === 'client' ? 'text-brand' : ''}`}>{busy === kind ? t('pdf.generating') : t(label)}</span>
+                    <span className="block text-xs text-neutral-400">{t(hint)}</span>
                   </span>
-                  <span className="block text-xs text-neutral-400">{t(hint)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section data-testid="export-group-cloud">
+          <h3 className={HEADING}>{t('ws.export.groupCloud')}</h3>
+          <ul className="mt-2 space-y-2">
+            {onSync && (
+              <li>
+                <button
+                  type="button"
+                  disabled={syncing || Boolean(busy)}
+                  onClick={() => {
+                    onSync(); // runs in the background (a toast tells the progress): the sheet closes and the user keeps working
+                    onClose();
+                  }}
+                  data-testid="export-drive"
+                  className={`${CARD} ${NEUTRAL}`}
+                >
+                  <CloudUploadIcon size={28} className="text-neutral-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base font-semibold">{syncing ? t('dossier.syncing') : t('ws.export.drive')}</span>
+                    <span className="block text-xs text-neutral-400">{t('ws.export.driveHint')}</span>
+                  </span>
+                </button>
+              </li>
+            )}
+            <li>
+              {/* secondary weight: the accounts sheet must not be mistaken for the full expediente sync above */}
+              <button type="button" disabled={off('xlsx')} onClick={() => run('xlsx')} data-testid="export-xlsx" className={`${CARD} ${NEUTRAL}`}>
+                <TableIcon size={28} className="text-neutral-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-light text-neutral-300">{busy === 'xlsx' ? t('pdf.generating') : t('ws.export.xlsx')}</span>
+                  <span className="block text-xs text-neutral-400">{t('ws.export.xlsxHint')}</span>
                 </span>
               </button>
             </li>
-          );
-        })}
-      </ul>
-      {onSync && (
-        <button
-          type="button"
-          disabled={syncing || Boolean(busy)}
-          onClick={() => {
-            onSync(); // runs in the background (a toast tells the progress): the sheet closes and the user keeps working
-            onClose();
-          }}
-          data-testid="export-drive"
-          className={`mt-3 ${CARD} ${NEUTRAL}`}
-        >
-          <CloudUploadIcon size={28} className="text-neutral-400" />
-          <span className="min-w-0 flex-1">
-            <span className="block text-base font-semibold">{syncing ? t('dossier.syncing') : t('ws.export.drive')}</span>
-            <span className="block text-xs text-neutral-400">{t('ws.export.driveHint')}</span>
-          </span>
-        </button>
-      )}
+          </ul>
+        </section>
+      </div>
       {error && (
         <p role="alert" data-testid="export-error" className="mt-3 text-sm font-semibold text-red-400">
           {t('ws.export.error')}

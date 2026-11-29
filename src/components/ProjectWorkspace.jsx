@@ -312,7 +312,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
           </div>
         </BottomSheet>
       )}
-      {ui.sheet === 'export' && <ExportSheet canPdf={result.valid} onExport={exportDoc} onSync={onSyncDossier ? syncDossier : null} syncing={dossierBusy} onClose={closeSheet} />}
+      {ui.sheet === 'export' && <ExportSheet canPdf={result.valid} onExport={exportDoc} onSync={onSyncDossier ? syncDossier : null} syncing={dossierBusy} hasLogs={(project.logbook || []).length > 0} onClose={closeSheet} />}
       {ui.sheet === 'sign' && <SignatureSheet total={total} pricedAt={priceTime} onSave={onSign} onSkip={onSkipSign} skipLabel={t('ws.sign.skip')} onClose={closeSheet} />}
       {ui.sheet === 'log' && (
         <BottomSheet title={t('log.title')} onClose={closeSheet}>
