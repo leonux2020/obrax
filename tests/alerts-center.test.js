@@ -10,6 +10,7 @@ import AlertTray from '../src/components/workspace/AlertTray.jsx';
 import Dashboard from '../src/components/Dashboard.jsx';
 import { newProject, toDayString } from '../src/lib/projects.js';
 import { projectAlerts } from '../src/lib/alerts.js';
+import { projectQuote } from '../src/lib/projectTotals.js';
 import { DICT } from '../src/lib/dict.js';
 import { click, q, deviceBack } from './helpers/appHarness.js';
 
@@ -158,6 +159,77 @@ describe('projectAlerts: overrun (real spending vs the budget, 100% offline)', (
         expect(DICT[lang][k], `${lang} ${k}`).toMatch(/\{name\}/);
         expect(DICT[lang][k], `${lang} ${k}`).toMatch(/\{pct\}/);
       }
+    }
+  });
+});
+
+describe('projectAlerts: advances above the labour budget (100% offline)', () => {
+  // The data model has no per-worker wage or attendance: what the quote EARMARKS for labour (quote.labor, via ledger.laborPool) is the official figure.
+  const tp = (key, p) => `${key}|${p?.name ?? ''}|${p?.amount ?? ''}`;
+  const money = (n) => 'M' + n;
+  const crew = [{ id: 'w1', name: 'Ana', specialty: 'multi', notes: '' }, { id: 'w2', name: 'Luis', specialty: 'multi', notes: '' }, { id: 'w3', name: 'Rosa', specialty: 'multi', notes: '' }];
+  const adv = (workerId, amount, i = 0) => ({ id: `a${workerId}${i}`, workerId, amount, at: Date.now() });
+  const base = () => {
+    const p = newProject({ regionCode: 'CL', name: 'Torre' });
+    p.draft.partidas[0].dims = { ...p.draft.partidas[0].dims, length: 6, width: 4 };
+    return { ...p, crew };
+  };
+  const labor = projectQuote(base()).quote.labor;
+  const run = (over = {}) => projectAlerts({ ...base(), ...over }, tp, { money }).filter((x) => x.kind === 'advances');
+
+  it('the fixture has a real labour line (otherwise the cases below would prove nothing)', () => {
+    expect(projectQuote(base()).valid).toBe(true);
+    expect(labor).toBeGreaterThan(100);
+  });
+
+  it('no advances: silence', () => {
+    expect(run()).toEqual([]);
+    expect(run({ advances: [] })).toEqual([]);
+    expect(run({ advances: undefined })).toEqual([]);
+    expect(run({ advances: [adv('w1', 0)] })).toEqual([]);
+  });
+
+  it('advances EQUAL to the labour budget (to the cent) or below: silence', () => {
+    expect(run({ advances: [adv('w1', labor)] })).toEqual([]);
+    expect(run({ advances: [adv('w1', labor / 2, 1), adv('w2', labor / 2, 2)] })).toEqual([]);
+    expect(run({ advances: [adv('w1', labor - 1)] })).toEqual([]);
+    expect(run({ advances: [adv('w1', 0.1), adv('w2', 0.2), adv('w3', labor - 0.3)] })).toEqual([]); // 0.1 + 0.2 + x: no float noise
+  });
+
+  it('advances above it: one warning with the excess to the cent', () => {
+    const list = run({ advances: [adv('w1', labor + 50.5)] });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 'advances', kind: 'advances', level: 'warning', text: 'ws.alert.advances|Torre|M50.5' });
+    expect(run({ advances: [adv('w1', labor + 0.01)] })).toHaveLength(1); // one cent over is over
+  });
+
+  it('several workers: what counts is the sum given to the crew (and loose legacy advances too); still ONE alert', () => {
+    const list = run({ advances: [adv('w1', labor * 0.5, 1), adv('w2', labor * 0.4, 2), adv('w3', labor * 0.3, 3)] });
+    expect(list).toHaveLength(1);
+    expect(list[0].text).toMatch(/^ws\.alert\.advances\|Torre\|M\d/);
+    expect(Math.abs(Number(list[0].text.split('|M')[1]) - labor * 0.2)).toBeLessThan(0.02); // 20 % over, give or take the cents of each advance
+    expect(run({ advances: [adv('nobody', labor + 10)] })).toHaveLength(1);
+  });
+
+  it('a finished job is silent; a quote that is not valid yet (no labour known) never raises a false alarm', () => {
+    expect(run({ advances: [adv('w1', labor * 3)], closedAt: Date.now() })).toEqual([]);
+    const blank = newProject({ regionCode: 'CL', name: 'Vacío' });
+    expect(projectAlerts({ ...blank, advances: [adv('w1', 99999)] }, tp, { money }).filter((x) => x.kind === 'advances')).toEqual([]);
+  });
+
+  it('discounts (retentions, no cash) never count as advances; the ledger functions are reused, offline and deterministic', () => {
+    expect(run({ advances: [adv('w1', labor)], discounts: [{ id: 'd1', workerId: 'w1', amount: 500, reason: 'x', at: Date.now() }] })).toEqual([]);
+    const src = readFileSync('src/lib/alerts.js', 'utf8');
+    expect(src).toMatch(/laborPool/);
+    expect(src).not.toMatch(/fetch\(|XMLHttpRequest|navigator\.onLine|gemini/i);
+    const p = { ...base(), advances: [adv('w1', labor + 5)] };
+    expect(projectAlerts(p, tp, { money })).toEqual(projectAlerts(p, tp, { money }));
+  });
+
+  it('every language says it, with the name and the amount', () => {
+    for (const lang of ['es', 'en', 'pt', 'it', 'fr', 'de']) {
+      expect(DICT[lang]['ws.alert.advances'], lang).toMatch(/\{name\}/);
+      expect(DICT[lang]['ws.alert.advances'], lang).toMatch(/\{amount\}/);
     }
   });
 });
