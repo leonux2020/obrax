@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo } from 'react';
 import { DICT } from './dict.js';
 import { getRegion, LANG_LOCALES } from './regions.js';
+import { getCountryPack } from './countryPacks.js';
 
 /** Number/date locale for the active language: the region's own locale when it speaks that language. */
 export function effectiveLocale(lang, region) {
@@ -62,6 +63,7 @@ export function makeI18n(lang, regionCode) {
     t,
     lang,
     region,
+    countryPack: getCountryPack(regionCode), // read-only extras of the market (reduced taxes, local formats, trade terms); nothing reads it yet
     locale,
     moneyLocale: mLocale,
     money: (n) => moneyFmt.format(n),

@@ -4,6 +4,7 @@ import { REGIONS, getRegion } from '../src/lib/regions.js';
 import { CATALOG } from '../src/lib/catalog.js';
 import { DRYWALL } from '../src/lib/calc.js';
 import { DICT } from '../src/lib/dict.js';
+import { makeI18n } from '../src/lib/i18n.jsx';
 
 describe('country packs: Chile', () => {
   const cl = getCountryPack('CL');
@@ -83,5 +84,55 @@ describe('country packs: fallback and safety', () => {
     getCountryPack('XX');
     expect(JSON.stringify(REGIONS)).toBe(before);
     expect(getRegion('IT').taxRate).toBe(0.22);
+  });
+});
+
+describe('makeI18n exposes the pack of the active market (read-only)', () => {
+  it('CL: pack of Chile, CLP, 0 decimals, in any UI language', () => {
+    for (const lang of ['es', 'it']) {
+      const i = makeI18n(lang, 'CL');
+      expect(i.countryPack).toMatchObject({ code: 'CL', source: 'pack', currency: 'CLP', digits: 0 });
+      expect(i.countryPack).toEqual(getCountryPack('CL'));
+    }
+  });
+  it('IT: pack of Italy, EUR, 2 decimals, in any UI language', () => {
+    for (const lang of ['it', 'es']) {
+      const i = makeI18n(lang, 'IT');
+      expect(i.countryPack).toMatchObject({ code: 'IT', source: 'pack', currency: 'EUR', digits: 2 });
+      expect(i.countryPack).toEqual(getCountryPack('IT'));
+    }
+  });
+  it('another supported country (DE) has no pack: source "region", consistent with i18n.region', () => {
+    const i = makeI18n('de', 'DE');
+    expect(i.countryPack.source).toBe('region');
+    expect(i.countryPack).toMatchObject({ code: i.region.code, currency: i.region.currency, digits: i.region.digits, locale: i.region.locale });
+    expect(i.countryPack.tax.standard).toBe(i.region.taxRate);
+  });
+  it('an invalid or missing market never throws and falls back to the neutral default', () => {
+    for (const bad of ['ZZ', '', null, undefined, 42]) {
+      const i = makeI18n('es', bad);
+      expect(i.countryPack, String(bad)).toMatchObject({ code: null, source: 'default', currency: 'USD', digits: 2 });
+      expect(i.region).toBeNull();
+      expect(i.money(1234.5)).toBe(new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'USD' }).format(1234.5));
+    }
+  });
+  it('every existing field keeps its type and result (money follows the market, not the pack)', () => {
+    const cl = makeI18n('it', 'CL');
+    for (const k of ['t', 'moneyIn', 'money', 'num', 'date', 'time', 'unit']) expect(typeof cl[k], k).toBe('function');
+    expect(cl.lang).toBe('it');
+    expect(cl.region.code).toBe('CL');
+    expect(cl.moneyLocale).toBe('es-CL');
+    expect(cl.money(1234)).toBe(new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(1234));
+    expect(makeI18n('es', 'IT').money(1234.5)).toBe(new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(1234.5));
+    expect(cl.t('common.next')).toBe(DICT.it['common.next']);
+    expect(cl.unit('bag')).toBe(DICT.it['unit.bag']);
+  });
+  it('the exposed pack is frozen and building it never mutates REGIONS', () => {
+    const before = JSON.stringify(REGIONS);
+    const { countryPack } = makeI18n('it', 'IT');
+    expect(Object.isFrozen(countryPack) && Object.isFrozen(countryPack.tax)).toBe(true);
+    expect(() => { countryPack.currency = 'XXX'; }).toThrow();
+    expect(() => { countryPack.tax.standard = 1; }).toThrow();
+    expect(JSON.stringify(REGIONS)).toBe(before);
   });
 });
