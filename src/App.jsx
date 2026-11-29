@@ -1183,6 +1183,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         setDraft={setDraft}
         onReopen={() => commit({ ...active, closedAt: 0, updatedAt: Date.now() })}
         onExtend={() => createExtension(active)}
+        onSendSheet={submitProjectSheet}
       />
     ) : (
       <ProjectWorkspace

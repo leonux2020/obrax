@@ -36,7 +36,7 @@ const Section = ({ title, children, testId }) => (
  * logbook), the quote's items and the logbook notes. At the end, "Crear extensión" starts a new phase of the same job.
  * The only actions are buttons: export, reopen and create extension (no back arrow: the device's back leaves it, as in an active project).
  */
-export default function PostMortem({ project, parent = null, company, photos, setDraft, onReopen, onExtend }) {
+export default function PostMortem({ project, parent = null, company, photos, setDraft, onReopen, onExtend, onSendSheet = null }) {
   const i18n = useI18n();
   const { t, money, num, unit, locale, region } = i18n;
   const draft = project.draft;
@@ -62,7 +62,7 @@ export default function PostMortem({ project, parent = null, company, photos, se
   const deltaText = delta === null ? '' : delta === 0 ? t('pm.delta.same') : delta < 0 ? t('pm.delta.early', { n: num(-delta, 0) }) : t('pm.delta.late', { n: num(delta, 0) });
   const log = [...(project.logbook ?? [])].sort((a, b) => b.at - a.at);
 
-  const exportDoc = (kind) => runExport(kind, { project, result, total, priceTime, company, photos, i18n, setDraft }); // the sheet shows the error
+  const exportDoc = (kind) => runExport(kind, { project, result, total, priceTime, company, photos, i18n, setDraft, sendSheet: onSendSheet ? () => onSendSheet(project.id) : null }); // the sheet shows the error
   const reopen = () => ask({ message: t('pm.reopen.confirm'), confirmLabel: t('pm.reopen'), danger: false }, onReopen);
 
   return (
@@ -191,7 +191,7 @@ export default function PostMortem({ project, parent = null, company, photos, se
         </div>
       </div>
 
-      {exporting && <ExportSheet canPdf={result.valid} onExport={exportDoc} hasLogs={(project.logbook || []).length > 0} onClose={() => setExporting(false)} />}
+      {exporting && <ExportSheet canPdf={result.valid} onExport={exportDoc} canSheet={Boolean(onSendSheet)} hasLogs={(project.logbook || []).length > 0} onClose={() => setExporting(false)} />}
       {confirmNode}
     </main>
   );

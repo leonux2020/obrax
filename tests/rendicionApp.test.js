@@ -304,6 +304,47 @@ describe('Exportar -> "Rendición en Google Sheets" (the same Sheet and delivery
     expect(folderFiles('Casa Soto')).toEqual([SHEET_TITLE]);
     expect(await exportQueue.list()).toHaveLength(0);
   }, 30_000);
+
+  describe('from a FINISHED job (PostMortem): the same delivery, no error', () => {
+    const openClosedExport = async () => {
+      await projectStore.save({ ...project, closedAt: Date.now() });
+      h = createHost(App);
+      await h.mount();
+      await flush(100);
+      await click(q('tab-history'));
+      await click(h.host.querySelector('[data-testid="project-card"]'));
+      expect(q('project-postmortem')).not.toBeNull();
+      await click(q('pm-export'));
+    };
+
+    it('online: the Sheet reaches the project folder in Drive, with a toast and nothing downloaded', async () => {
+      const download = vi.spyOn(URL, 'createObjectURL');
+      await openClosedExport();
+      expect(q('export-xlsx').disabled).toBe(false);
+      await click(q('export-xlsx'));
+      await flush(500);
+      expect(q('export-error')).toBeNull();
+      expect(q('export-sheet')).toBeNull();
+      expect(q('toast').textContent).toBe('Rendición enviada a Drive ✓');
+      expect(folderFiles('Casa Soto')).toEqual([SHEET_TITLE]);
+      expect(download).not.toHaveBeenCalled();
+    }, 30_000);
+
+    it('offline: it is parked in the queue (no error) and goes up when the connection returns', async () => {
+      await openClosedExport();
+      setOnline(false);
+      await click(q('export-xlsx'));
+      await flush(100);
+      expect(q('export-error')).toBeNull();
+      expect(q('toast').textContent).toBe('Sin conexión. La rendición está en cola y se subirá automáticamente a Drive');
+      const [row] = await exportQueue.list();
+      expect(row).toMatchObject({ projectId: project.id, fileName: SHEET_TITLE, status: 'pending' });
+      setOnline(true);
+      await act_online();
+      await flush(500);
+      expect(folderFiles('Casa Soto')).toEqual([SHEET_TITLE]);
+    }, 30_000);
+  });
 });
 
 async function act_online() {

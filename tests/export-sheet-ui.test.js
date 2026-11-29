@@ -161,6 +161,21 @@ describe('two clear groups: PDFs to share (offline) and cloud backup', () => {
     expect(q('export-logbook').disabled).toBe(false);
   });
 
+  it('defence in depth: without a way to deliver the Sheet (canSheet=false) "Rendición" is disabled and never fires; by default it stays enabled', async () => {
+    const calls = [];
+    const onExport = async (kind) => (calls.push(kind), 'shared');
+    await mount('es', { onExport });
+    expect(q('export-xlsx').disabled).toBe(false); // callers that never heard of the prop keep working
+    await mount('es', { onExport, canSheet: false });
+    expect(q('export-xlsx').disabled).toBe(true);
+    await click('export-xlsx');
+    expect(calls).toEqual([]);
+    expect(q('export-error')).toBeNull();
+    for (const id of ['export-client', 'export-tech', 'export-logbook', 'export-drive']) expect(q(id), id).not.toBeNull(); // nothing else changes
+    expect(q('export-client').disabled).toBe(false);
+    expect(q('export-tech').disabled).toBe(false);
+  });
+
   it('the new texts exist in the 6 languages, differ from Spanish (except where identical by nature) and the hint stays short', () => {
     for (const l of ['es', 'en', 'pt', 'fr', 'it', 'de'])
       for (const k of ['logbook', 'logbookHint', 'groupShare', 'groupCloud']) {

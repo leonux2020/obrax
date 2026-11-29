@@ -19,8 +19,9 @@ const HEADING = 'px-1 text-xs font-light text-neutral-400';
 /**
  * Export bottom sheet. `onExport(kind)` resolves to 'shared' | 'downloaded' | 'cancelled' or throws.
  * `hasLogs`: the project has Bitácora notes (without them the Bitácora PDF is disabled; optional, so older callers still work).
+ * `canSheet`: the caller can deliver the Rendición Sheet (default true; `false` disables "Rendición en Google Sheets").
  */
-export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false, hasLogs = false }) {
+export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false, hasLogs = false, canSheet = true }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(false);
@@ -39,7 +40,8 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
     }
   };
 
-  const off = (kind) => Boolean(busy) || (kind === 'logbook' ? !hasLogs : kind !== 'xlsx' && !canPdf); // the Bitácora needs notes, not a complete quote
+  // the Bitácora needs notes (not a complete quote); the Sheet needs the app's delivery (`canSheet`: a caller that has none disables it instead of failing)
+  const off = (kind) => Boolean(busy) || (kind === 'logbook' ? !hasLogs : kind === 'xlsx' ? !canSheet : !canPdf);
 
   return (
     <BottomSheet title={t('ws.export.title')} onClose={onClose}>
