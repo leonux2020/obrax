@@ -479,6 +479,62 @@ describe('App: phone interface under 1024 px, CUBRAX Studio from 1024 px, live',
     return [...document.querySelectorAll('[data-role="agent"]')].pop()?.textContent;
   };
 
+  it('phone, inside a project: the dock has a Copiloto button next to the others; it opens the SAME chat on THAT job and closing returns to the very same workspace', async () => {
+    expect(await createProjectViaDraft('Casa Norte')).toBe(true);
+    const ws = q('project-workspace');
+    expect(ws).not.toBeNull();
+    for (const id of ['log', 'camera', 'scan', 'export']) expect(q(`dock-${id}`), id).not.toBeNull(); // nothing was taken away
+    const btn = q('dock-copilot');
+    expect(btn).not.toBeNull();
+    expect(btn.textContent.trim()).toBe('Copiloto');
+    expect(btn.querySelector('svg')).not.toBeNull();
+    expect(btn.className).toMatch(/min-h-\[(4[8-9]|[5-9]\d)px\]/);
+    expect(q('agent-chat')).toBeNull();
+    await click(btn);
+    expect(document.querySelectorAll('[data-testid="agent-chat"]')).toHaveLength(1);
+    expect(q('agent-scope').textContent).toBe('Casa Norte'); // the job in context, not the whole portfolio
+    expect(q('agent-privacy')).not.toBeNull();
+    expect(q('project-workspace')).toBe(ws); // the project stays mounted underneath: nothing is lost
+    expect(q('agent-close').getAttribute('aria-label')).toBe(DICT.es['common.back']);
+    expect(q('agent-close').className).toMatch(/\bh-12 w-12\b/);
+    await click(q('agent-close'));
+    expect(q('agent-chat')).toBeNull();
+    expect(q('project-workspace')).toBe(ws); // the very same node: same project, same state, same scroll
+    expect(q('dock-copilot')).not.toBeNull();
+  });
+
+  it('phone, inside a project: the device back button closes the Copiloto first and leaves the project open', async () => {
+    expect(await createProjectViaDraft('Casa Norte')).toBe(true);
+    await click(q('dock-copilot'));
+    expect(q('agent-chat')).not.toBeNull();
+    await act(async () => window.history.back());
+    await flush(60);
+    expect(q('agent-chat')).toBeNull();
+    expect(q('project-workspace')).not.toBeNull(); // still inside the job
+  });
+
+  it('phone, inside a project: the question reaches Gemini with THAT project as openProject', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', geminiFetch((url, init) => (calls.push(JSON.parse(init.body)), geminiReply('Caja: 0.'))));
+    seedKey();
+    expect(await createProjectViaDraft('Casa Norte')).toBe(true);
+    await click(q('dock-copilot'));
+    expect(await ask('¿Caja?')).toBe('Caja: 0.');
+    const system = calls[0].systemInstruction.parts.map((p) => p.text).join('\n');
+    expect(system).toContain('"openProject"');
+    expect(system).toContain('Casa Norte');
+  });
+
+  it('desktop, inside a project: no Copiloto button in the dock and ONE chat only (the right column)', async () => {
+    await setViewport(DESKTOP);
+    expect(await createProjectViaDraft('Casa Norte')).toBe(true);
+    expect(q('dock-log')).not.toBeNull();
+    expect(q('dock-copilot')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="agent-chat"]')).toHaveLength(1);
+    expect(q('desktop-copilot').contains(q('agent-chat'))).toBe(true);
+    expect(q('agent-close')).toBeNull(); // the column has nothing to go back to
+  });
+
   it('the copilot inside the app, without a Gemini key: a quiet sentence that points to Settings, and nothing leaves the device', async () => {
     const seen = [];
     vi.stubGlobal('fetch', geminiFetch((url, init) => (seen.push(init), geminiReply('x'))));

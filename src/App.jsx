@@ -70,6 +70,7 @@ import Dashboard from './components/Dashboard.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import DesktopLayout from './components/DesktopLayout.jsx';
 import AgentChat from './components/AgentChat.jsx';
+import { CopilotDockContext } from './components/workspace/Dock.jsx';
 import { useIsDesktop } from './lib/useIsDesktop.js';
 import { createGeminiCopilot } from './lib/copilot.js';
 import { buildCopilotContext } from './lib/copilotContext.js';
@@ -185,6 +186,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   );
   const [sheet, setSheet] = useState(null); // { type: 'new' | 'edit', id? }
   const [tab, setTab] = useState('projects'); // bottom navigation: 'projects' | 'accounting' | 'copilot' (phone only) | 'settings' (all top-level screens)
+  const [copilotOpen, setCopilotOpen] = useState(false); // phone: the Copilot laid over the open project (the project stays mounted underneath)
   const [dashTab, setDashTab] = useState('active'); // dashboard tabs: 'active' | 'history'
   const [pickingRegion, setPickingRegion] = useState(false);
   const [paywall, setPaywall] = useState(null); // null | 'promo' | 'projects' | 'drive' | 'ai': which locked feature opened the PRO screen
@@ -608,6 +610,12 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   // Bottom navigation: Contabilidad and Ajustes are ONE history entry on top of Proyectos (switching between them replaces it), so the
   // device's Back goes ordered to the previous screen (Proyectos) instead of leaving the app; tapping "Proyectos" drops that entry.
   useHistoryBack(tab !== 'projects' ? tab : null, () => setTab('projects'), 'cubraxTab');
+  const copilotOverProject = copilotOpen && !desktop && Boolean(active);
+  useHistoryBack(copilotOverProject ? 'copilot' : null, () => setCopilotOpen(false), 'cubraxCopilot'); // the device back closes the Copilot, not the project
+  useEffect(() => {
+    if (!active) setCopilotOpen(false); // leaving the project (or deleting it) never leaves the Copilot waiting for the next one
+  }, [active]);
+  const openCopilotOverProject = useCallback(() => setCopilotOpen(true), []);
 
   // The open project's draft: all the workspace's edits of the quote flow through here.
   const setDraft = useCallback(
@@ -1298,7 +1306,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
           ) : (
             <>
               <Header pwa={pwa} />
-              {body}
+              <CopilotDockContext.Provider value={openCopilotOverProject}>{body}</CopilotDockContext.Provider>
+              {copilotOverProject && (
+                // over the project, which stays mounted (same state, same scroll); above its dock
+                <div data-testid="copilot-over-project" className="fixed inset-0 z-[60] flex flex-col bg-black">
+                  <AgentChat reply={copilotReply} scope={scopeName} onClose={() => setCopilotOpen(false)} className="flex-1" />
+                </div>
+              )}
               {showNav && <BottomNav active={navActive} onProjects={() => setTab('projects')} onAccounting={() => setTab('accounting')} onCopilot={() => setTab('copilot')} onSettings={() => setTab('settings')} />}
             </>
           )}

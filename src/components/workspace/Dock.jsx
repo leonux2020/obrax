@@ -1,4 +1,8 @@
+import { createContext, useContext } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
+
+/** The phone interface (App) provides here how to open the Copilot over the open project; without it (desktop: the copilot is a column) the dock has no Copilot button. */
+export const CopilotDockContext = createContext(null);
 
 /**
  * Outline icons (24 px grid, 1.5 px line, round caps): thin, quiet, one neutral colour (they follow the text colour, neutral-200).
@@ -31,6 +35,12 @@ const ICONS = {
       <path d="M8 16h5" />
     </Outline>
   ),
+  copilot: (
+    <Outline>
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+      <path d="M19 16v4M17 18h4" />
+    </Outline>
+  ),
   export: (
     <Outline>
       <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
@@ -51,14 +61,16 @@ const ITEMS = [
 /** ZONE C: the bottom dock, four thumb-sized actions. `queued` = receipts waiting for a connection (badge on the scanner). */
 export default function Dock({ onOpen, queued = 0 }) {
   const { t } = useI18n();
+  const openCopilot = useContext(CopilotDockContext);
+  const items = openCopilot ? [...ITEMS, ['copilot', 'studio.copilot']] : ITEMS;
   return (
     <nav aria-label={t('ws.dock')} data-testid="ws-zone-c" className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-black [padding-bottom:env(safe-area-inset-bottom)]">
-      <ul className="mx-auto grid max-w-3xl grid-cols-4">
-        {ITEMS.map(([id, key]) => (
+      <ul className={`mx-auto grid max-w-3xl ${openCopilot ? 'grid-cols-5' : 'grid-cols-4'}`}>
+        {items.map(([id, key]) => (
           <li key={id}>
             <button
               type="button"
-              onClick={() => onOpen(id)}
+              onClick={() => (id === 'copilot' ? openCopilot() : onOpen(id))}
               data-testid={`dock-${id}`}
               className="relative flex min-h-[64px] w-full flex-col items-center justify-center gap-0.5 text-neutral-200 transition active:scale-95 active:text-brand"
             >

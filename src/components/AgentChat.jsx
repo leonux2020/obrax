@@ -13,6 +13,12 @@ const MicIcon = () => (
   </svg>
 );
 
+const BackIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="back">
+    <path d="M15 5l-7 7 7 7" />
+  </svg>
+);
+
 const SendIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="send">
     <path d="M12 19V5" />
@@ -26,7 +32,7 @@ const SendIcon = () => (
  * of the job); without one the panel falls back to the "Analizando..." echo. A failure of the agent (no key, quota, no network...) is a quiet sentence of the
  * panel, never an error screen, and it is not part of the conversation that travels with the next question.
  */
-export default function AgentChat({ reply = ECHO, className = '', scope = null }) {
+export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null }) {
   const { t, lang, locale } = useI18n();
   const [messages, setMessages] = useState([]); // { id, role: 'user' | 'agent', text }
   const [draft, setDraft] = useState('');
@@ -80,9 +86,16 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null }
 
   return (
     <section aria-label={t('studio.copilot')} data-testid="agent-chat" className={`flex min-h-0 flex-col ${className}`}>
-      <p className="shrink-0 truncate px-4 pt-2 text-xs font-light text-neutral-400" data-testid="agent-scope">
-        {scopeName}
-      </p>
+      <div className={`flex shrink-0 items-center gap-2 ${onClose ? 'px-2' : ''}`}>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label={t('common.back')} data-testid="agent-close" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-neutral-300 transition active:scale-95 active:opacity-70">
+            <BackIcon />
+          </button>
+        )}
+        <p className={`min-w-0 flex-1 truncate text-xs font-light text-neutral-400 ${onClose ? '' : 'px-4 pt-2'}`} data-testid="agent-scope">
+          {scopeName}
+        </p>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3" data-testid="agent-scroll">
         <ol role="log" aria-live="polite" aria-label={t('studio.chat.history')} className="flex flex-col gap-3">
           {messages.length === 0 && (
