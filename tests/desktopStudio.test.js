@@ -309,6 +309,49 @@ describe('App: phone interface under 1024 px, CUBRAX Studio from 1024 px, live',
     expect(q('agent-chat')).toBeNull();
   });
 
+  it('phone: the bottom bar has a Copiloto tab (icon + one word, >= 48 px) that opens the SAME chat with its privacy notice, and the other tabs still work', async () => {
+    const tabBtn = q('nav-copilot');
+    expect(tabBtn).not.toBeNull();
+    expect(tabBtn.textContent.trim()).toBe('Copiloto');
+    expect(tabBtn.querySelector('svg')).not.toBeNull();
+    expect(tabBtn.className).toMatch(/min-h-\[(5[6-9]|[6-9]\d)px\]/); // 56 px: above the 48 px of one-hand comfort
+    expect(q('agent-chat')).toBeNull(); // nothing mounted until it is opened
+    await click(tabBtn);
+    expect(tabBtn.getAttribute('aria-current')).toBe('page');
+    expect(document.querySelectorAll('[data-testid="agent-chat"]')).toHaveLength(1);
+    expect(q('agent-privacy').textContent).toBe(DICT.es['studio.chat.privacy']);
+    expect(q('desktop-layout')).toBeNull();
+    expect(q('nav-copilot')).not.toBeNull(); // the bar stays: one tap to leave
+    expect(q('fab-new')).toBeNull(); // no floating button over the chat
+    await click(q('nav-accounting'));
+    expect(q('agent-chat')).toBeNull();
+    expect(q('accounting')).not.toBeNull();
+    await click(q('nav-settings'));
+    expect(q('settings-view')).not.toBeNull();
+    await click(q('nav-projects'));
+    expect(q('fab-new')).not.toBeNull();
+    expect(q('agent-chat')).toBeNull();
+  });
+
+  it('the phone chat is comfortable for a thumb: input and send button of 48 px', async () => {
+    await click(q('nav-copilot'));
+    expect(q('agent-input').className).toContain('min-h-[48px]');
+    expect(q('agent-send').className).toMatch(/\bh-12 w-12\b/);
+  });
+
+  it('desktop: no Copiloto tab and ONE chat only (the right column), also when the window grows while the Copiloto tab is open', async () => {
+    await click(q('nav-copilot'));
+    await setViewport(DESKTOP);
+    expect(q('nav-copilot')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="agent-chat"]')).toHaveLength(1);
+    expect(q('desktop-copilot').contains(q('agent-chat'))).toBe(true);
+    expect(q('desktop-center').contains(q('agent-chat'))).toBe(false);
+    expect(q('fab-new')).not.toBeNull(); // the centre shows the projects, not a second chat
+    expect(q('side-projects').getAttribute('aria-current')).toBe('page');
+    await setViewport(PHONE);
+    expect(document.querySelectorAll('[data-testid="agent-chat"]')).toHaveLength(1);
+  });
+
   it('crossing 1024 px swaps the bottom bar for the three columns, and back, without losing the screen', async () => {
     await setViewport(1023);
     expect(q('desktop-layout')).toBeNull();
@@ -426,6 +469,14 @@ describe('Zero-Stress markup and languages', () => {
       }
     }
     expect(read('components/DesktopLayout.jsx')).toContain('active:scale-95 active:opacity-70');
+  });
+  it('BottomNav: the Copiloto tab is optional (3 tabs without onCopilot, 4 with it) and reuses the existing one-word label in the 6 languages', () => {
+    const nav = read('components/BottomNav.jsx');
+    expect(nav).toContain('onCopilot');
+    expect(nav).toContain("t('studio.copilot')");
+    expect(nav).toMatch(/grid-cols-4/);
+    expect(nav).toMatch(/grid-cols-3/);
+    for (const lang of ['es', 'en', 'pt', 'it', 'fr', 'de']) expect(DICT[lang]['studio.copilot'], lang).toMatch(/^\S+$/); // one word
   });
   it('the chat and copilot modules own no key, no URL and no raw request: the only way out is the shared Gemini transport with the user key', () => {
     for (const f of ['components/AgentChat.jsx', 'lib/copilot.js', 'lib/copilotContext.js']) expect(read(f), f).not.toMatch(/fetch\(|XMLHttpRequest|AIza|generativelanguage|apiKey/i);

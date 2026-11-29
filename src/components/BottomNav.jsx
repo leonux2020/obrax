@@ -20,6 +20,12 @@ export const AccountingIcon = () => (
     <path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />
   </Icon>
 );
+export const CopilotIcon = () => (
+  <Icon>
+    <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+    <path d="M19 16v4M17 18h4" />
+  </Icon>
+);
 export const SettingsIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="3" />
@@ -28,10 +34,11 @@ export const SettingsIcon = () => (
 );
 
 /**
- * Main navigation anchored to the bottom of the screen (one-handed use): Proyectos | Contabilidad Global | Ajustes.
+ * Main navigation anchored to the bottom of the screen (one-handed use): Proyectos | Contabilidad Global | [Copiloto] | Ajustes.
+ * The Copiloto tab exists only when the app hands an `onCopilot` (the phone interface; the desktop shows the copilot as its right column).
  * "Nuevo proyecto" is not here any more: it is the floating button of the dashboard.
  */
-export default function BottomNav({ active, onProjects, onAccounting, onSettings }) {
+export default function BottomNav({ active, onProjects, onAccounting, onCopilot = null, onSettings }) {
   const { t } = useI18n();
   const item = (id, label, onClick, icon) => (
     <button
@@ -53,9 +60,10 @@ export default function BottomNav({ active, onProjects, onAccounting, onSettings
       aria-label={t('nav.main')}
       className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black px-2 pt-2 [padding-bottom:max(0.5rem,env(safe-area-inset-bottom))]"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-3 items-center gap-1">
+      <div className={`mx-auto grid max-w-lg items-center gap-1 ${onCopilot ? 'grid-cols-4' : 'grid-cols-3'}`}>
         {item('projects', t('nav.projects'), onProjects, <ProjectsIcon />)}
         {item('accounting', t('nav.accountingShort'), onAccounting, <AccountingIcon />)}
+        {onCopilot && item('copilot', t('studio.copilot'), onCopilot, <CopilotIcon />)}
         {item('settings', t('nav.settings'), onSettings, <SettingsIcon />)}
       </div>
     </nav>

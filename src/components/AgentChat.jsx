@@ -112,14 +112,14 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
           autoComplete="off"
           lang={lang}
           data-testid="agent-input"
-          className="min-h-[44px] min-w-0 flex-1 rounded-full bg-white/5 px-4 text-sm font-light text-neutral-100 placeholder:text-neutral-400"
+          className="min-h-[48px] min-w-0 flex-1 rounded-full bg-white/5 px-4 text-sm font-light text-neutral-100 placeholder:text-neutral-400"
         />
         <button
           type="submit"
           disabled={!text || thinking}
           aria-label={t('studio.chat.send')}
           data-testid="agent-send"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-black transition active:scale-95 active:opacity-70 disabled:opacity-30"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-black transition active:scale-95 active:opacity-70 disabled:opacity-30"
         >
           <SendIcon />
         </button>

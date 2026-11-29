@@ -69,6 +69,7 @@ import AppShell from './components/AppShell.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import DesktopLayout from './components/DesktopLayout.jsx';
+import AgentChat from './components/AgentChat.jsx';
 import { useIsDesktop } from './lib/useIsDesktop.js';
 import { createGeminiCopilot } from './lib/copilot.js';
 import { buildCopilotContext } from './lib/copilotContext.js';
@@ -183,7 +184,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     !isNewProfile(user, meta, company) ? 'app' : installed ? 'setup' : 'splash'
   );
   const [sheet, setSheet] = useState(null); // { type: 'new' | 'edit', id? }
-  const [tab, setTab] = useState('projects'); // bottom navigation: 'projects' | 'accounting' | 'settings' (all three are top-level screens)
+  const [tab, setTab] = useState('projects'); // bottom navigation: 'projects' | 'accounting' | 'copilot' (phone only) | 'settings' (all top-level screens)
   const [dashTab, setDashTab] = useState('active'); // dashboard tabs: 'active' | 'history'
   const [pickingRegion, setPickingRegion] = useState(false);
   const [paywall, setPaywall] = useState(null); // null | 'promo' | 'projects' | 'drive' | 'ai': which locked feature opened the PRO screen
@@ -1144,10 +1145,11 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   );
   const editing = sheet?.type === 'edit' ? projects?.find((p) => p.id === sheet.id) : null;
   const navActive = tab;
+  const shownTab = desktop && tab === 'copilot' ? 'projects' : tab; // the desktop has no Copiloto tab (it is its right column): a tab left open on a phone shows the projects
   // The Copilot of CUBRAX Studio: Gemini with the user's own key + the local data of what is on screen. The data is read at the moment of every question from this
   // ref (the projects the app holds = what it loaded from / saves to IndexedDB, plus the edits not yet written), so the agent never answers from a stale copy.
   const copilotScope = useRef(null);
-  copilotScope.current = { projects, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : tab };
+  copilotScope.current = { projects, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
   const copilotReply = useMemo(() => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}) }), []);
   // The screen of the work area. On a phone it is the whole screen with the bottom navigation under it; on a desktop (>= 1024 px) the same screen is the CENTRE
   // column of CUBRAX Studio (DesktopLayout), beside the projects menu and the copilot.
@@ -1230,6 +1232,11 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       onSwitchAccount={switchGoogleAccount}
       projects={projects}
     />
+  ) : shownTab === 'copilot' ? (
+    // phone: the same chat and the same agent as the desktop column, as a screen between the top bar and the bottom navigation (the bar is ~4.5 rem + safe area)
+    <main data-testid="copilot-screen" className="flex h-[calc(100dvh-4.5rem-max(0.5rem,env(safe-area-inset-bottom)))] flex-col bg-black">
+      <AgentChat reply={copilotReply} className="flex-1" />
+    </main>
   ) : tab === 'accounting' ? (
     <GlobalAccounting projects={projects} onOpenProject={openProject} onExportGlobal={submitGlobalRendition} />
   ) : (
@@ -1275,8 +1282,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
               copilotReply={copilotReply}
               projects={projects ?? []}
               openId={active?.id ?? null}
-              tab={tab}
-              viewKey={active ? `p:${active.id}:${fromAccounting ? 'a' : 't'}` : draftProject ? `d:${draftProject.id}` : `tab:${tab}`}
+              tab={shownTab}
+              viewKey={active ? `p:${active.id}:${fromAccounting ? 'a' : 't'}` : draftProject ? `d:${draftProject.id}` : `tab:${shownTab}`}
               locked={Boolean(draftProject)}
               onProjects={() => goTab('projects')}
               onAccounting={() => goTab('accounting')}
@@ -1290,7 +1297,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
             <>
               <Header pwa={pwa} />
               {body}
-              {showNav && <BottomNav active={navActive} onProjects={() => setTab('projects')} onAccounting={() => setTab('accounting')} onSettings={() => setTab('settings')} />}
+              {showNav && <BottomNav active={navActive} onProjects={() => setTab('projects')} onAccounting={() => setTab('accounting')} onCopilot={() => setTab('copilot')} onSettings={() => setTab('settings')} />}
             </>
           )}
 
