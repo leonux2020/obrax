@@ -32,7 +32,7 @@ import { Button } from './ui.jsx';
 import CashBlock from './workspace/CashBlock.jsx';
 import CrewBlock from './workspace/CrewBlock.jsx';
 import TimelineBlock from './workspace/TimelineBlock.jsx';
-import Dock from './workspace/Dock.jsx';
+import Dock, { ExportIcon } from './workspace/Dock.jsx';
 import DraftBar, { DraftLeaveSheet, DraftNameSheet } from './workspace/DraftBar.jsx';
 import ExpensesBlock from './workspace/ExpensesBlock.jsx';
 import ExportSheet from './workspace/ExportSheet.jsx';
@@ -260,6 +260,18 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} />
         <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} />
         <TimelineBlock project={project} setProject={setProject} onBlocked={blocked} open={ui.open.timeline} onToggle={toggle} />
+        {!sandbox && (
+          <button
+            type="button"
+            onClick={() => dispatch({ type: 'sheet', name: 'export' })}
+            aria-haspopup="dialog"
+            data-testid="ws-export"
+            className="col-span-3 flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-white/5 text-sm font-light text-neutral-300 transition active:scale-95 active:opacity-70"
+          >
+            <ExportIcon />
+            {t('ws.dock.export')}
+          </button>
+        )}
         </div>
         {/* machinery has no module of its own: each task lists the machines it uses; exceptions surface in the tray */}
         <AlertTray alerts={projectAlerts(project, t, { now: Date.now(), budget: result.valid ? total : null, queue: queued, money: (n) => i18n.moneyIn(n, projectMarket(project).currency) }).filter((a) => a.kind !== 'deadline')} />

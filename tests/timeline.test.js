@@ -233,8 +233,8 @@ describe('the sixth circle', () => {
   it('"Cronograma" is the sixth tile of the grid, a clean calendar icon in the same circle as the others; its sheet is the vertical timeline', async () => {
     await mount();
     const grid = q('ws-menu');
-    expect(grid.children).toHaveLength(6);
-    expect(grid.lastElementChild).toBe(q('ws-timeline'));
+    expect([...grid.children].filter((el) => el.dataset.testid !== 'ws-export')).toHaveLength(6); // Exportar is the wide row below the circles
+    expect(q('ws-export').previousElementSibling).toBe(q('ws-timeline')); // Cronograma stays the sixth and last circle
     expect(q('ws-timeline').textContent).toContain('Cronograma');
     const icon = q('ws-timeline-circle').querySelector('svg[data-outline-icon="true"][data-icon="calendar"]');
     expect(icon).not.toBeNull();

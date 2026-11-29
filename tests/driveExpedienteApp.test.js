@@ -59,7 +59,7 @@ const names = (folderName) => {
 };
 const openExport = async () => {
   await click(h.host.querySelector('[data-testid="project-card"]'));
-  await click(q('dock-export'));
+  await click(q('ws-export'));
 };
 
 beforeEach(async () => {
@@ -142,7 +142,7 @@ describe('Sincronizar Expediente a Drive', () => {
     await flush(400);
     const files = drive.backupFiles().length;
     const folders = drive.folders().length;
-    await click(q('dock-export'));
+    await click(q('ws-export'));
     await click(q('export-drive'));
     await flush(400);
     expect(drive.backupFiles()).toHaveLength(files);

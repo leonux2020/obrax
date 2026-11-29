@@ -579,7 +579,11 @@ describe('App: phone interface under 1024 px, CUBRAX Studio from 1024 px, live',
     expect(await createProjectViaDraft('Casa Norte')).toBe(true);
     const ws = q('project-workspace');
     expect(ws).not.toBeNull();
-    for (const id of ['log', 'camera', 'scan', 'export']) expect(q(`dock-${id}`), id).not.toBeNull(); // nothing was taken away
+    for (const id of ['log', 'camera', 'scan']) expect(q(`dock-${id}`), id).not.toBeNull(); // nothing was taken away
+    expect(q('dock-export')).toBeNull(); // Exportar moved under the six circles
+    expect(q('ws-menu').contains(q('ws-export'))).toBe(true);
+    expect([...q('ws-zone-c').querySelectorAll('button')]).toHaveLength(4); // phone: Bitácora, Cámara, Boleta, Copiloto
+    expect(q('ws-zone-c').querySelector('ul').className).toContain('grid-cols-4');
     const btn = q('dock-copilot');
     expect(btn).not.toBeNull();
     expect(btn.textContent.trim()).toBe('Copiloto');

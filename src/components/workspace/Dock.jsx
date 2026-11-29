@@ -41,31 +41,32 @@ const ICONS = {
       <path d="M19 16v4M17 18h4" />
     </Outline>
   ),
-  export: (
-    <Outline>
-      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
-      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
-      <path d="M12 18v-6" />
-      <path d="m9 15 3-3 3 3" />
-    </Outline>
-  ),
 };
+
+/** The hairline "export" icon: no longer a dock button, it lives on the Exportar button under the six circles (ProjectWorkspace). */
+export const ExportIcon = () => (
+  <Outline>
+    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+    <path d="M12 18v-6" />
+    <path d="m9 15 3-3 3 3" />
+  </Outline>
+);
 
 const ITEMS = [
   ['log', 'ws.dock.log'],
   ['camera', 'ws.dock.camera'],
   ['scan', 'ws.dock.scan'],
-  ['export', 'ws.dock.export'],
 ];
 
-/** ZONE C: the bottom dock, four thumb-sized actions. `queued` = receipts waiting for a connection (badge on the scanner). */
+/** ZONE C: the bottom dock, thumb-sized actions (3 on desktop, 4 on the phone with the Copiloto). `queued` = receipts waiting for a connection (badge on the scanner). */
 export default function Dock({ onOpen, queued = 0 }) {
   const { t } = useI18n();
   const openCopilot = useContext(CopilotDockContext);
   const items = openCopilot ? [...ITEMS, ['copilot', 'studio.copilot']] : ITEMS;
   return (
     <nav aria-label={t('ws.dock')} data-testid="ws-zone-c" className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-black [padding-bottom:env(safe-area-inset-bottom)]">
-      <ul className={`mx-auto grid max-w-3xl ${openCopilot ? 'grid-cols-5' : 'grid-cols-4'}`}>
+      <ul className={`mx-auto grid max-w-3xl ${openCopilot ? 'grid-cols-4' : 'grid-cols-3'}`}>
         {items.map(([id, key]) => (
           <li key={id}>
             <button

@@ -8,6 +8,7 @@ import { I18nProvider, makeI18n } from '../src/lib/i18n.jsx';
 import ProjectWorkspace from '../src/components/ProjectWorkspace.jsx';
 import ReceiptSheet from '../src/components/ReceiptSheet.jsx';
 import ToastHost from '../src/components/workspace/ToastHost.jsx';
+import Dock, { CopilotDockContext } from '../src/components/workspace/Dock.jsx';
 import { newProject, toDayString } from '../src/lib/projects.js';
 import { computeAll } from '../src/lib/engine.js';
 import { padInit, padReduce, padValue, padDisplay } from '../src/lib/numpad.js';
@@ -263,9 +264,9 @@ describe('ProjectWorkspace: three zones', () => {
     expect(q('ws-client').textContent).toContain('Ana');
   });
 
-  it('Zone C icons: four thin outline SVGs (no emoji), neutral colour, still labelled', async () => {
+  it('Zone C icons: three thin outline SVGs (no emoji), neutral colour, still labelled', async () => {
     await mount({ initial: mk() });
-    for (const k of ['log', 'camera', 'scan', 'export']) {
+    for (const k of ['log', 'camera', 'scan']) {
       const btn = q(`dock-${k}`);
       const svg = btn.querySelector('svg[data-dock-icon="outline"]');
       expect(svg, k).not.toBeNull();
@@ -278,15 +279,52 @@ describe('ProjectWorkspace: three zones', () => {
     }
   });
 
-  it('Zone C: dock with Bitácora, Cámara, Boleta IA and Exportar', async () => {
+  it('Zone C: dock with Bitácora, Cámara and Boleta IA (Exportar moved under the six circles)', async () => {
     await mount({ initial: mk() });
-    expect(['log', 'camera', 'scan', 'export'].map((k) => !!q(`dock-${k}`))).toEqual([true, true, true, true]);
+    expect(['log', 'camera', 'scan'].map((k) => !!q(`dock-${k}`))).toEqual([true, true, true]);
+    expect(q('dock-export')).toBeNull();
+    expect(q('ws-zone-c').querySelectorAll('button')).toHaveLength(3);
     expect(q('ws-zone-c').className).toMatch(/fixed inset-x-0 bottom-0/);
-    await click(q('dock-export'));
+    await click(q('ws-export'));
     expect(['client', 'tech', 'xlsx'].map((k) => !!q(`export-${k}`))).toEqual([true, true, true]);
     expect(q('export-client').textContent).toMatch(/Cliente/);
     expect(q('export-tech').textContent).toMatch(/Contratista/);
     expect(q('export-xlsx').textContent).toMatch(/Rendición/);
+  });
+
+  it('Exportar lives in ws-menu: right under the six circles, full width (col-span-3), >= 48 px, same label and hairline icon, opens the ExportSheet', async () => {
+    await mount({ initial: mk() });
+    const menu = q('ws-menu');
+    const btn = q('ws-export');
+    expect(btn).not.toBeNull();
+    expect(btn.parentElement).toBe(menu);
+    const kids = [...menu.children];
+    expect(kids).toHaveLength(7); // the six circles + Exportar
+    expect(kids[6]).toBe(btn); // last: right below them
+    expect(btn.className).toContain('col-span-3');
+    expect(btn.className).toMatch(/min-h-\[(4[8-9]|[5-9]\d)px\]/);
+    expect(btn.className).toMatch(/active:scale-95/);
+    expect(btn.className).not.toMatch(/\bborder\b|bg-gray|ring-/);
+    expect(btn.textContent.trim()).toBe('Exportar');
+    const svg = btn.querySelector('svg[data-dock-icon="outline"]');
+    expect(svg).not.toBeNull();
+    expect(svg.getAttribute('fill')).toBe('none');
+    expect(q('export-sheet')).toBeNull();
+    await click(btn);
+    expect(q('export-sheet')).not.toBeNull();
+  });
+
+  it('the dock has 3 columns on desktop (no Copiloto) and 4 on the phone (Bitácora, Cámara, Boleta, Copiloto)', async () => {
+    const dock = (provider) => act(async () => {
+      const el = React.createElement(Dock, { onOpen: () => {} });
+      root.render(React.createElement(I18nProvider, { lang: 'es', regionCode: 'CL' }, provider ? React.createElement(CopilotDockContext.Provider, { value: () => {} }, el) : el));
+    });
+    await dock(false);
+    expect(q('ws-zone-c').querySelector('ul').className).toContain('grid-cols-3');
+    expect(q('ws-zone-c').querySelectorAll('button')).toHaveLength(3);
+    await dock(true);
+    expect(q('ws-zone-c').querySelector('ul').className).toContain('grid-cols-4');
+    expect([...q('ws-zone-c').querySelectorAll('button')].map((b) => b.getAttribute('data-testid'))).toEqual(['dock-log', 'dock-camera', 'dock-scan', 'dock-copilot']);
   });
 });
 
@@ -415,7 +453,7 @@ describe('no way out to the old editor + queue list', () => {
     expect(q('ws-menu').className).toContain('grid-cols-3');
     expect(q('ws-menu').className).toContain('gap-4');
     expect(q('ws-menu').className).toContain('p-4');
-    expect(q('ws-menu').children).toHaveLength(6); // the sixth circle: Cronograma (two full rows of three)
+    expect([...q('ws-menu').children].filter((el) => el.dataset.testid !== 'ws-export')).toHaveLength(6); // the sixth circle: Cronograma (two full rows of three); Exportar is the wide row below
   });
 
   it('no exceptions: the alert tray is not rendered at all (absolute visual silence)', async () => {

@@ -258,7 +258,7 @@ describe('Cerrar Rendición (Enviar a Drive)', () => {
 describe('Exportar -> "Rendición en Google Sheets" (the same Sheet and delivery from the project screen)', () => {
   const openExport = async () => {
     await click(h.host.querySelector('[data-testid="project-card"]'));
-    await click(q('dock-export'));
+    await click(q('ws-export'));
   };
 
   it('online: the export sheet creates / refreshes the live Sheet in the project folder, toasts, closes and downloads nothing', async () => {
@@ -276,7 +276,7 @@ describe('Exportar -> "Rendición en Google Sheets" (the same Sheet and delivery
     expect(Object.keys(drive.sheet(SHEET_TITLE).tabs)).toHaveLength(5);
     expect(download).not.toHaveBeenCalled();
     // the same Sheet as "Cerrar Rendición": a second delivery refreshes it
-    await click(q('dock-export')); // still on the project screen
+    await click(q('ws-export')); // still on the project screen
     await click(q('export-xlsx'));
     await flush(500);
     expect(drive.spreadsheets()).toHaveLength(1);
