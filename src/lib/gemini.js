@@ -1,7 +1,7 @@
 // Direct, client-side call to Google AI Studio (Gemini) with the USER'S OWN key (BYOK, see geminiKey.js).
 //
 // There is no server in the middle any more: the photo goes from the phone to
-//   <GEMINI_BASE>/<model>:generateContent?key=<userGeminiKey>      (Google's v1beta models endpoint, see geminiRequests.js)
+//   <GEMINI_BASE>/<model>:generateContent      with the user's key in the `x-goog-api-key` header (never in the URL)      (Google's v1beta models endpoint, see geminiRequests.js)
 // (allowed by `connect-src` in security/policy.js and vercel.json) and the free-tier quota that is spent is the user's. The prompts, schemas and request builders
 // are the pure ones of geminiRequests.js; whatever comes back is untrusted JSON that the callers pass through normalizeExtraction /
 // normalizeReceipts / normalizeBook.
@@ -96,9 +96,9 @@ export async function geminiGenerate({ bodyFor, key, fetchImpl = globalThis.fetc
     signal?.addEventListener?.('abort', onAbort);
     let res;
     try {
-      res = await fetchImpl(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+      res = await fetchImpl(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify(bodyFor(model)),
         credentials: 'omit',
         cache: 'no-store',

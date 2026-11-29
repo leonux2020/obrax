@@ -101,16 +101,20 @@ describe('1. the key store: only on this device, always sanitized', () => {
 });
 
 describe('2. the call: straight to Google, with the user key, nothing else involved', () => {
-  it('the URL is Google\'s v1beta generateContent with the user key; the payload is systemInstruction + contents + generationConfig; no cookies', async () => {
+  it('the URL is Google\'s v1beta generateContent and the user key travels ONLY in the x-goog-api-key header; the payload is systemInstruction + contents + generationConfig; no cookies', async () => {
     const f = vi.fn(async () => geminiReply(RECEIPT));
     const out = await callGemini({ kind: 'receipt', dataUrl: JPEG, currency: 'CLP', fetchImpl: f, apiKey: TEST_KEY });
     expect(out.supplier).toBe('Sodimac');
     const [url, init] = f.mock.calls[0];
-    expect(url).toBe(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${TEST_KEY}`);
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent');
+    expect(url).not.toMatch(/[?&]key=/);
+    expect(url).not.toContain(TEST_KEY);
     expect(new URL(url).origin).toBe('https://generativelanguage.googleapis.com');
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('omit');
-    expect(init.headers).toEqual({ 'content-type': 'application/json' });
+    expect(init.referrerPolicy).toBe('no-referrer');
+    expect(init.cache).toBe('no-store');
+    expect(init.headers).toEqual({ 'content-type': 'application/json', 'x-goog-api-key': TEST_KEY });
     const body = JSON.parse(init.body);
     expect(Object.keys(body).sort()).toEqual(['contents', 'generationConfig', 'systemInstruction']);
     expect(body.generationConfig.responseMimeType).toBe('application/json');
@@ -125,7 +129,8 @@ describe('2. the call: straight to Google, with the user key, nothing else invol
     expect(f).not.toHaveBeenCalled();
     setGeminiKey(TEST_KEY);
     await callGemini({ kind: 'receipt', dataUrl: JPEG, fetchImpl: f });
-    expect(f.mock.calls[0][0]).toContain(`key=${TEST_KEY}`);
+    expect(f.mock.calls[0][1].headers['x-goog-api-key']).toBe(TEST_KEY);
+    expect(f.mock.calls[0][0]).not.toMatch(/[?&]key=/);
   });
 
   it('a stalled request ends as "timeout" instead of hanging the sheet', async () => {

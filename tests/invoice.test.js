@@ -182,13 +182,15 @@ describe('requestExtraction: the browser talks DIRECTLY to Gemini with the user\
   beforeEach(() => setGeminiKey(TEST_KEY));
   afterEach(() => clearGeminiKey());
 
-  it('POSTs the system prompt, the image and the schema to generativelanguage.googleapis.com with the key in the URL, and returns a clean extraction', async () => {
+  it('POSTs the system prompt, the image and the schema to generativelanguage.googleapis.com with the key in the x-goog-api-key header (never in the URL), and returns a clean extraction', async () => {
     const f = vi.fn(async () => geminiReply(model));
     const ex = await requestExtraction(PHOTO, { currency: 'CLP', lang: 'es', fetchImpl: f });
     expect(ex.items[0]).toMatchObject({ materialId: 'cement_bag', unitPrice: 4990 });
     const [url, init] = f.mock.calls[0];
-    expect(url).toBe(`${GEMINI_BASE}/gemini-flash-lite-latest:generateContent?key=${TEST_KEY}`);
-    expect(url).toBe(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${TEST_KEY}`);
+    expect(url).toBe(`${GEMINI_BASE}/gemini-flash-lite-latest:generateContent`);
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent');
+    expect(url).not.toMatch(/[?&]key=/);
+    expect(init.headers['x-goog-api-key']).toBe(TEST_KEY);
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('omit'); // no cookies of ours travel to Google
     const body = JSON.parse(init.body);

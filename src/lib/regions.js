@@ -141,7 +141,8 @@ export function langForRegion(code) {
 export const CONTINENTS = Object.freeze(['AM', 'EU']);
 
 export function getRegion(code) {
-  return REGIONS[code] || null;
+  // own properties only: REGIONS inherits from Object.prototype, so "constructor" / "toString" / "__proto__" must never resolve
+  return Object.prototype.hasOwnProperty.call(REGIONS, code) ? REGIONS[code] : null;
 }
 
 const displayNames = {};

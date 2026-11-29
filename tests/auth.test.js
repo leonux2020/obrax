@@ -306,7 +306,10 @@ describe('BYOK: the app ships no Gemini key; each user brings their own', () => 
     const files = walk(path.join(process.cwd(), 'src')).filter((f) => /\.(js|jsx)$/.test(f));
     for (const f of files) {
       const code = fs.readFileSync(f, 'utf8');
-      expect(code, f).not.toMatch(/GEMINI_API_KEY|GEMINI_MODEL|x-goog-api-key|AIza[0-9A-Za-z_-]{20,}/); // no env name, no header, no literal key
+      expect(code, f).not.toMatch(/GEMINI_API_KEY|GEMINI_MODEL|AIza[0-9A-Za-z_-]{20,}/); // no env name, no literal key
+      // the key header lives ONLY in the one module that calls Google (the key is never put in a URL)
+      if (!f.endsWith(path.join('lib', 'gemini.js'))) expect(code, f).not.toMatch(/x-goog-api-key/);
+      else expect(code, f).not.toMatch(/[?&]key=/);
       if (!f.endsWith(path.join('lib', 'geminiRequests.js'))) expect(code, f).not.toMatch(/generativelanguage/i);
     }
     const envUses = files.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/import\.meta\.env\??\.(\w+)/g)].map((m) => m[1]));

@@ -136,3 +136,20 @@ describe('makeI18n exposes the pack of the active market (read-only)', () => {
     expect(JSON.stringify(REGIONS)).toBe(before);
   });
 });
+
+describe('getRegion only accepts own properties of REGIONS', () => {
+  const ORDER = 'US CA MX GT SV HN NI CR PA DO JM TT CO VE EC PE BO CL AR UY PY BR AT BE BG HR CZ DK EE FI FR DE GR HU IS IE IT LV LT LU NL NO PL PT RO SK SI ES SE CH GB UA';
+  it('inherited Object.prototype keys are not regions', () => {
+    for (const key of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf']) expect(getRegion(key), key).toBeNull();
+  });
+  it('invalid input still gives null and valid countries are untouched', () => {
+    for (const bad of ['ZZ', 'it', '', null, undefined, 42, {}]) expect(getRegion(bad), String(bad)).toBeNull();
+    expect(getRegion('CL')).toBe(REGIONS.CL);
+    expect(getRegion('IT')).toBe(REGIONS.IT);
+    expect(getRegion('CL')).toMatchObject({ code: 'CL', currency: 'CLP', digits: 0, taxRate: 0.19 });
+    for (const code of Object.keys(REGIONS)) expect(getRegion(code), code).toBe(REGIONS[code]);
+  });
+  it('REGIONS keeps its original order and size (52 countries, America first)', () => {
+    expect(Object.keys(REGIONS).join(' ')).toBe(ORDER);
+  });
+});

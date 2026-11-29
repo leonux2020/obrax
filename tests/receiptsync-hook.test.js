@@ -45,7 +45,8 @@ describe('useReceiptSync', () => {
       await new Promise((r) => setTimeout(r, 80)); // the whole drain (queue updates included) happens inside act
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl.mock.calls[0][0]).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-flash-lite-latest:generateContent\?key=/);
+    expect(fetchImpl.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent');
+    expect(fetchImpl.mock.calls[0][1].headers['x-goog-api-key']).toBeTruthy(); // the key travels in the header, never in the URL
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body).systemInstruction.parts[0].text).toContain('CLP'); // the receipt prompt, built in the browser
     expect(apply).toHaveBeenCalledTimes(1);
     expect(apply.mock.calls[0][0]).toBe('proyecto01ab');

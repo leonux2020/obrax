@@ -29,13 +29,15 @@ describe('grounded price request', () => {
     expect(buildPricesPrompt('CL')).not.toContain('Use the Google Search tool'); // the plain prompt is unchanged
   });
 
-  it('the browser sends the search tool to Gemini for kind "prices" and returns the validated book (the key goes in the URL, never in a header or the body)', async () => {
+  it('the browser sends the search tool to Gemini for kind "prices" and returns the validated book (the key goes in the x-goog-api-key header, never in the URL or the body)', async () => {
     const f = vi.fn(async () => text(good));
     const book = await prices(f);
     expect(Object.keys(book.materials)).toEqual(['cement_bag']);
     expect(f).toHaveBeenCalledTimes(1);
     expect(sentBody(f).tools).toEqual([{ google_search: {} }]);
-    expect(f.mock.calls[0][0]).toBe(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${KEY}`);
+    expect(f.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent');
+    expect(f.mock.calls[0][0]).not.toMatch(/[?&]key=/);
+    expect(f.mock.calls[0][1].headers['x-goog-api-key']).toBe(KEY);
     expect(f.mock.calls[0][1].credentials).toBe('omit');
     expect(JSON.stringify(sentBody(f))).not.toContain(KEY);
   });
