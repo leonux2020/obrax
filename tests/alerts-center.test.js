@@ -41,6 +41,14 @@ describe('AlertTray', () => {
     }
   });
 
+  it('a critical alert (over budget) is a soft red row; a warning stays amber', async () => {
+    await render(h(AlertTray, { alerts: [{ id: 'a', kind: 'overrun', level: 'critical', text: 'Sobrecosto' }, { id: 'b', kind: 'overrun', level: 'warning', text: 'Casi' }] }));
+    const [crit, warn] = [...host.querySelectorAll('[data-testid="ws-alert"]')];
+    expect(crit.className).toMatch(/red-400/);
+    expect(crit.className).not.toMatch(/amber/);
+    expect(warn.className).toMatch(/amber-500/);
+  });
+
   it('renders one amber row per real alert and no hard-coded mock text exists any more', async () => {
     await render(h(AlertTray, { alerts: [{ id: 'a', text: 'Algo vence' }, { id: 'b', text: 'Otra cosa' }] }));
     expect([...host.querySelectorAll('[data-testid="ws-alert"]')].map((n) => n.textContent)).toEqual(['Algo vence', 'Otra cosa']);
@@ -96,6 +104,61 @@ describe('projectAlerts', () => {
       ['receipt-a', 'receipt', 'ws.alert.receiptReview||'],
       ['receipt-b', 'receipt', 'ws.alert.receiptFailed||'],
     ]);
+  });
+});
+
+describe('projectAlerts: overrun (real spending vs the budget, 100% offline)', () => {
+  const tp = (key, p) => `${key}|${p?.name ?? ''}|${p?.pct ?? ''}`;
+  const spent = (amounts) => amounts.map((amount, i) => ({ id: `g${i}`, category: 'materials', amount, description: 'x' }));
+  const job = (amounts, extra = {}) => ({ ...newProject({ regionCode: 'CL', name: 'Torre' }), expenses: spent(amounts), ...extra });
+  const overrun = (project, budget) => projectAlerts(project, tp, { budget }).filter((x) => x.kind === 'overrun');
+
+  it('no budget (0, null, undefined, NaN, negative) or no spending: silence', () => {
+    for (const budget of [0, null, undefined, NaN, -1000, '1000']) expect(overrun(job([5000]), budget), String(budget)).toEqual([]);
+    expect(overrun(job([]), 1000)).toEqual([]);
+    expect(overrun(job([0]), 1000)).toEqual([]);
+    expect(overrun({ ...job([]), expenses: undefined }, 1000)).toEqual([]);
+  });
+
+  it('80 % of the budget: no alert', () => {
+    expect(overrun(job([800]), 1000)).toEqual([]);
+    expect(overrun(job([849.99]), 1000)).toEqual([]);
+  });
+
+  it('85 % up to 99.99 %: a warning (almost used up)', () => {
+    for (const [amount, pct] of [[850, 85], [999, 99], [999.99, 99]]) {
+      const [x] = overrun(job([amount]), 1000);
+      expect(x, String(amount)).toMatchObject({ id: 'overrun', kind: 'overrun', level: 'warning', text: `ws.alert.overrunNear|Torre|${pct}` });
+    }
+  });
+
+  it('100 % and 120 %: critical (over budget)', () => {
+    expect(overrun(job([1000]), 1000)[0]).toMatchObject({ kind: 'overrun', level: 'critical', text: 'ws.alert.overrun|Torre|100' });
+    expect(overrun(job([1200]), 1000)[0]).toMatchObject({ level: 'critical', text: 'ws.alert.overrun|Torre|120' });
+    expect(overrun(job([700, 500]), 1000)[0].level).toBe('critical'); // many receipts add up through the ledger's own total
+  });
+
+  it('one alert at most; a finished job is silent; the pure ledger total is what is compared (discounts lower it)', () => {
+    expect(overrun(job([600, 600]), 1000)).toHaveLength(1);
+    expect(overrun(job([1200], { closedAt: Date.now() }), 1000)).toEqual([]);
+    expect(overrun(job([1200, -300]), 1000)[0]).toMatchObject({ level: 'warning', text: 'ws.alert.overrunNear|Torre|90' }); // 900 net = 90 %: warning, not critical
+  });
+
+  it('it is deterministic and offline: same input, same answer, and no network API is touched', () => {
+    const p = job([900]);
+    expect(overrun(p, 1000)).toEqual(overrun(p, 1000));
+    const src = readFileSync('src/lib/alerts.js', 'utf8');
+    expect(src).not.toMatch(/fetch\(|XMLHttpRequest|navigator\.onLine|gemini/i);
+    expect(src).toMatch(/expensesTotal/); // the ledger's official total, no parallel formula
+  });
+
+  it('every language says it, with the name and the percentage', () => {
+    for (const lang of ['es', 'en', 'pt', 'it', 'fr', 'de']) {
+      for (const k of ['ws.alert.overrun', 'ws.alert.overrunNear']) {
+        expect(DICT[lang][k], `${lang} ${k}`).toMatch(/\{name\}/);
+        expect(DICT[lang][k], `${lang} ${k}`).toMatch(/\{pct\}/);
+      }
+    }
   });
 });
 

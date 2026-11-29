@@ -28,7 +28,8 @@ export default function GlobalAlerts({ alerts = [], onOpen, onClose }) {
                   onClick={() => onOpen?.(a.projectId)}
                   data-testid="global-alert"
                   data-kind={a.kind}
-                  className="flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-amber-500/30 bg-black px-3 py-3 text-left text-amber-500 active:border-amber-500/70"
+                  data-level={a.level}
+                  className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border bg-black px-3 py-3 text-left ${a.level === 'critical' ? 'border-red-400/30 text-red-400/90 active:border-red-400/70' : 'border-amber-500/30 text-amber-500 active:border-amber-500/70'}`}
                 >
                   <AlertTriangleIcon size={22} />
                   <span className="min-w-0 flex-1">
