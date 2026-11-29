@@ -22,6 +22,7 @@ export const P11 = {
     "studio.chat.err.rate_limited": "Gemini está saturado ahora mismo. Espera un momento.",
     "studio.chat.err.network": "Sin conexión con Gemini. Revisa tu red e inténtalo de nuevo.",
     "studio.chat.err.unreadable": "No pude interpretar la respuesta. Reformula la pregunta.",
+    "studio.chat.privacy": "Tus consultas envían a Google Gemini los nombres de obras, clientes, proveedores y trabajadores (sin fotos, firmas ni teléfonos).",
   },
   en: {
     "form.advanced": "Advanced settings",
@@ -44,6 +45,7 @@ export const P11 = {
     "studio.chat.err.rate_limited": "Gemini is busy right now. Wait a moment.",
     "studio.chat.err.network": "Cannot reach Gemini. Check your network and try again.",
     "studio.chat.err.unreadable": "I could not read the answer. Try rephrasing the question.",
+    "studio.chat.privacy": "Your questions send project, client, supplier and worker names to Google Gemini (no photos, signatures or phone numbers).",
   },
   pt: {
     "form.advanced": "Ajustes avançados",
@@ -66,6 +68,7 @@ export const P11 = {
     "studio.chat.err.rate_limited": "O Gemini está ocupado agora. Aguarde um momento.",
     "studio.chat.err.network": "Sem conexão com o Gemini. Verifique sua rede e tente novamente.",
     "studio.chat.err.unreadable": "Não consegui interpretar a resposta. Reformule a pergunta.",
+    "studio.chat.privacy": "As suas perguntas enviam ao Google Gemini os nomes de obras, clientes, fornecedores e trabalhadores (sem fotos, assinaturas nem telefones).",
   },
   fr: {
     "form.advanced": "Réglages avancés",
@@ -88,6 +91,7 @@ export const P11 = {
     "studio.chat.err.rate_limited": "Gemini est saturé pour le moment. Patientez un instant.",
     "studio.chat.err.network": "Pas de connexion à Gemini. Vérifiez votre réseau et réessayez.",
     "studio.chat.err.unreadable": "Je n’ai pas pu lire la réponse. Reformulez la question.",
+    "studio.chat.privacy": "Vos questions envoient à Google Gemini les noms des chantiers, clients, fournisseurs et ouvriers (sans photos, signatures ni téléphones).",
   },
   it: {
     "form.advanced": "Impostazioni avanzate",
@@ -110,6 +114,7 @@ export const P11 = {
     "studio.chat.err.rate_limited": "Gemini è occupato in questo momento. Attendi un attimo.",
     "studio.chat.err.network": "Nessuna connessione a Gemini. Controlla la rete e riprova.",
     "studio.chat.err.unreadable": "Non sono riuscito a leggere la risposta. Riformula la domanda.",
+    "studio.chat.privacy": "Le tue domande inviano a Google Gemini i nomi di cantieri, clienti, fornitori e lavoratori (senza foto, firme né telefoni).",
   },
   de: {
     "form.advanced": "Erweiterte Einstellungen",
@@ -132,5 +137,6 @@ export const P11 = {
     "studio.chat.err.rate_limited": "Gemini ist gerade ausgelastet. Bitte kurz warten.",
     "studio.chat.err.network": "Keine Verbindung zu Gemini. Netzwerk prüfen und erneut versuchen.",
     "studio.chat.err.unreadable": "Ich konnte die Antwort nicht lesen. Formuliere die Frage um.",
+    "studio.chat.privacy": "Deine Fragen senden die Namen von Baustellen, Kunden, Lieferanten und Arbeitern an Google Gemini (ohne Fotos, Unterschriften oder Telefonnummern).",
   },
 };

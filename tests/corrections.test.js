@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React, { act, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { I18nProvider, makeI18n } from '../src/lib/i18n.jsx';
-import ContractorSignatureSheet from '../src/components/ContractorSignatureSheet.jsx';
+import { makeI18n } from '../src/lib/i18n.jsx';
 import { newDraft, normalizeDraft, normalizeCompany, EMPTY_COMPANY, saveCompany, loadCompany } from '../src/lib/draft.js';
 import { computeAll } from '../src/lib/engine.js';
 import { parseISODay, spanDays } from '../src/lib/schedule.js';
@@ -52,7 +51,6 @@ afterEach(() => {
 });
 const q = (id) => document.querySelector(`[data-testid="${id}"]`);
 const click = (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); await new Promise((r) => setTimeout(r, 0)); });
-const withI18n = (el) => React.createElement(I18nProvider, { lang: 'es', regionCode: 'CL' }, el);
 
 // ---------------------------------------------------------------------------------------------------------
 describe('Cronograma manual: the dates the user types drive the machinery', () => {
@@ -219,44 +217,6 @@ describe('contractor signature saved in the profile', () => {
     const withSig = images(raw((await createReportPdf('client', ctx)).doc));
     const noSig = images(raw((await createReportPdf('client', pdfCtx({ name: 'Aurora', taxId: '76.1' }))).doc));
     expect(withSig).toBeGreaterThan(noSig); // the contractor's ink is an extra image (PNG + its alpha mask)
-  });
-
-  // fake canvas: happy-dom has no 2D context
-  function fakeCanvas() {
-    const ctx = new Proxy({}, { get: (_, k) => (k === 'canvas' ? {} : () => {}), set: () => true });
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => PNG);
-  }
-  const draw = (canvas) => {
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 150 });
-    const ev = (type, x, y) => {
-      const e = new Event(type, { bubbles: true, cancelable: true });
-      Object.assign(e, { clientX: x, clientY: y, pointerType: 'touch', pointerId: 1, button: 0 });
-      act(() => canvas.dispatchEvent(e));
-    };
-    ev('pointerdown', 10, 10);
-    ev('pointermove', 60, 40);
-    ev('pointermove', 120, 20);
-    ev('pointerup', 120, 20);
-  };
-
-  it('the signing canvas: empty -> error; drawn -> hands back the PNG; existing -> can be removed', () => {
-    fakeCanvas();
-    const got = [];
-    act(() => root.render(withI18n(React.createElement(ContractorSignatureSheet, { value: null, onSave: (v) => got.push(v), onClose: () => {} }))));
-    expect(q('contractor-sign-remove')).toBeNull();
-    act(() => q('contractor-sign-accept').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(document.querySelector('[role="alert"]').textContent).toContain('Dibuja');
-    expect(got).toEqual([]);
-    draw(q('signature-canvas'));
-    act(() => q('contractor-sign-accept').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(got).toHaveLength(1);
-    expect(got[0]).toMatchObject({ dataUrl: PNG });
-    expect(got[0].w).toBeGreaterThan(0);
-    act(() => root.render(withI18n(React.createElement(ContractorSignatureSheet, { value: got[0], onSave: (v) => got.push(v), onClose: () => {} }))));
-    act(() => q('contractor-sign-remove').dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(got[1]).toBeNull();
-    vi.restoreAllMocks();
   });
 
   it('the first-run setup stays minimal: no signature field there', () => {

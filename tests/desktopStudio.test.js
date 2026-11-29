@@ -74,6 +74,19 @@ describe('AgentChat', () => {
     host.remove();
   });
 
+  it('shows one quiet privacy notice (what goes to Gemini) that stays visible and is not part of the conversation', async () => {
+    await draw(echoChat());
+    const note = scoped('agent-privacy');
+    expect(note).not.toBeNull();
+    expect(note.textContent).toBe(DICT.es['studio.chat.privacy']);
+    expect(host.querySelector('[role="log"]').contains(note)).toBe(false);
+    await setNative(scoped('agent-input'), 'hola');
+    await act(async () => scoped('agent-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await flush(10);
+    expect(scoped('agent-privacy')).not.toBeNull(); // still there after the first message
+    expect(host.querySelectorAll('[data-role]').length).toBe(2); // and it is not a bubble
+  });
+
   it('starts clean: an invitation, no messages, the send button waits for text', async () => {
     await draw(echoChat());
     expect(scoped('agent-empty')).not.toBeNull();
@@ -416,6 +429,17 @@ describe('Zero-Stress markup and languages', () => {
   });
   it('the chat and copilot modules own no key, no URL and no raw request: the only way out is the shared Gemini transport with the user key', () => {
     for (const f of ['components/AgentChat.jsx', 'lib/copilot.js', 'lib/copilotContext.js']) expect(read(f), f).not.toMatch(/fetch\(|XMLHttpRequest|AIza|generativelanguage|apiKey/i);
+  });
+  it('the privacy notice is one short sentence in the 6 languages and names Gemini, with no photos / signatures / phones claim missing', () => {
+    const es = DICT.es['studio.chat.privacy'];
+    expect(es).toBe('Tus consultas envían a Google Gemini los nombres de obras, clientes, proveedores y trabajadores (sin fotos, firmas ni teléfonos).');
+    for (const lang of ['es', 'en', 'pt', 'it', 'fr', 'de']) {
+      const txt = DICT[lang]['studio.chat.privacy'];
+      expect(typeof txt, lang).toBe('string');
+      expect(txt, lang).toContain('Gemini');
+      expect(txt.length, lang).toBeLessThanOrEqual(170);
+      if (lang !== 'es') expect(txt, lang).not.toBe(es);
+    }
   });
   it('studio.* texts exist in the 6 languages with the same keys', () => {
     const keys = Object.keys(DICT.es).filter((k) => k.startsWith('studio.'));

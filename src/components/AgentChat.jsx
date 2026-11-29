@@ -98,6 +98,9 @@ export default function AgentChat({ reply = ECHO, className = '' }) {
         </ol>
         <div ref={end} />
       </div>
+      <p className="shrink-0 px-4 pt-1 text-xs font-light leading-snug text-neutral-400" data-testid="agent-privacy">
+        {t('studio.chat.privacy')}
+      </p>
       <form onSubmit={send} className="flex shrink-0 items-center gap-2 px-3 pb-4 pt-2" data-testid="agent-form">
         <input
           type="text"

@@ -15,7 +15,7 @@ Este documento describe el estado **real** del código y es corto a propósito: 
 | Storage | IndexedDB nativa (base `obrax`, `src/lib/db.js`) + localStorage para flags (`cp.*.vN`) |
 | PDF | jsPDF 4.2, importado bajo demanda (`src/lib/pdf.js`, `src/lib/reportPdf.js`) |
 | Google | Identity Services + REST directo de Drive v3 y Sheets v4 (scopes `drive.file` y `spreadsheets`) |
-| IA | Gemini desde el navegador con la clave del usuario (BYOK): `src/lib/gemini.js`, `src/lib/geminiKey.js` |
+| IA | Gemini desde el navegador con la clave del usuario (BYOK) en la cabecera `x-goog-api-key`, nunca en la URL: `src/lib/gemini.js`, `src/lib/geminiKey.js` |
 | Tests | Vitest 2.1 + `fake-indexeddb` + `happy-dom` |
 
 Restricciones que no se negocian:
@@ -100,14 +100,17 @@ El punto de entrada único es `computeAll` en `src/lib/engine.js`. El flujo es e
 
 ## 5. Multi-región, moneda e impuestos
 
-- `src/lib/regions.js` declara unos 60 países de América y Europa en una tabla posicional (`RAW`).
+- `src/lib/regions.js` declara 52 países de América y Europa en una tabla posicional (`RAW`).
   - Cada fila: moneda, símbolo, decimales, locale, idioma, fx, índice de precios, impuesto y cadenas de ferretería.
 - **Chile**: CLP, 0 decimales, `es-CL`, IVA 19 %.
 - **Italia**: EUR, 2 decimales, `it-IT`, IVA 22 %.
 - Hay un único impuesto por país.
   - Solo US, CA y BR permiten editar la tasa (`taxRateFor`); en el resto manda la tasa guardada en la cápsula.
 - La **moneda sigue al mercado del proyecto**, no al idioma de la interfaz (`moneyLocale` en `src/lib/i18n.jsx`).
-- Idiomas: es, en, pt, fr, it y de. Los textos que faltan caen al español (`makeI18n`).
+- Idiomas: es, en, pt, fr, it y de, con las mismas claves en todos (`tests/i18n-completeness.test.js`); si faltara una, cae al español (`makeI18n`).
+- **Packs de país** (`src/lib/countryPacks.js`): datos declarativos de CL e IT (impuestos reducidos, formatos locales, términos de obra).
+  - `makeI18n` los expone como `countryPack` (solo lectura) y ninguna pantalla los consume todavía.
+  - `getRegion` solo acepta países propios de `REGIONS`; cualquier otro código devuelve `null`.
 - Un gasto en otra moneda se convierte **una sola vez** y se congela (`src/lib/fx.js`).
   - Campos: `amountBase`, `exchangeRate`, `fxSource`; `amount` ya es el valor en moneda base.
 - Hay un único catálogo de formatos de venta para todos los países.
@@ -156,7 +159,6 @@ El punto de entrada único es `computeAll` en `src/lib/engine.js`. El flujo es e
   - Cancela ejecuciones obsoletas con `concurrency` y no despliega nada.
 - **Despliegue**: **Vercel es el único destino** de producción y previews.
   - Usa la integración Git del proyecto y la configuración de `vercel.json` (build de Vite, `dist`, CSP y cabeceras).
-  - GitHub Pages y Netlify ya no se usan.
 - `VITE_GOOGLE_CLIENT_ID` se incrusta en el bundle al construir.
   - Debe existir como variable en Vercel y como variable del repositorio para el build de CI.
 - El proyecto no tiene linter, typecheck ni pruebas E2E.
@@ -165,15 +167,26 @@ El punto de entrada único es `computeAll` en `src/lib/engine.js`. El flujo es e
 
 1. `src/App.jsx` (≈1.300 líneas, más de 100 hooks) concentra sync, colas, navegación y escritura de proyectos.
 2. i18n fragmentado: `src/lib/dict.js` une `dict2.js` y 11 parches `dict_p*.js`.
-   - Los idiomas distintos de es y en son mucho más cortos y caen al español.
+   - Hoy los 6 idiomas están completos; el riesgo es mantener tantos archivos.
 3. Catálogo y precios son una simulación.
-   - Un solo catálogo de formatos y un solo impuesto por país no reflejan particularidades locales de Chile ni de Italia.
+   - Un solo catálogo de formatos y un solo impuesto por país; `countryPacks.js` ya declara lo local de Chile e Italia, pero aún no alimenta el cálculo.
 4. Persistencia dividida entre IndexedDB y unas 18 claves de localStorage.
    - El sync depende de renovar un token de una hora sin refresh token y de los relojes de los dispositivos.
 5. Nombres inconsistentes: paquete `obrax`, repositorio `cubicador-pro` y producto CUBRAX.
    - Los prefijos de caché y base de datos mezclan `obrax` y `cubicador`.
 
-## 9. Cómo mantener vivo este documento
+## 9. CUBRAX Studio y Copiloto
+
+- **Studio**: desde 1024 px (`src/lib/useIsDesktop.js`) `src/components/DesktopLayout.jsx` pone tres columnas: menú, obra y Copiloto de 300 px.
+  - Por debajo de ese ancho la app móvil no cambia.
+- **Copiloto RAG** (`src/components/AgentChat.jsx`, `src/lib/copilot.js`)
+  - `src/lib/copilotContext.js` arma en el dispositivo un bloque con los datos de la obra y lo envía como instrucción de sistema en cada pregunta.
+  - Nunca incluye fotos, firmas, datos fiscales, teléfonos, tokens ni la clave.
+  - Gemini se llama con la clave del usuario en `x-goog-api-key` (`src/lib/gemini.js`); no hay servidor nuestro de por medio.
+  - Un fallo (sin clave, cuota, sin red) es una frase tranquila del panel, no una pantalla de error.
+- **Privacidad**: el panel muestra siempre una línea (`studio.chat.privacy` en `src/lib/dict_p11.js`): las consultas envían a Google Gemini nombres de obras, clientes, proveedores y trabajadores.
+
+## 10. Cómo mantener vivo este documento
 
 - Cualquier cambio de stack, de carpetas, del esquema de IndexedDB o del pipeline se refleja aquí en el mismo PR.
 - Cita rutas reales y no copies código: describe responsabilidades y reglas.
