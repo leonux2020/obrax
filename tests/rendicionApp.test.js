@@ -7,6 +7,7 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { act } from 'react';
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { createFakeDrive } from './helpers/fakeDrive.js';
+import { setViewport, PHONE, DESKTOP } from './helpers/viewport.js';
 import { CLIENT, q, flush, click, typeInto, installFakeGoogle, createHost } from './helpers/appHarness.js';
 import { clearDriveToken } from '../src/lib/driveToken.js';
 import { resetToasts } from '../src/lib/notify.js';
@@ -74,6 +75,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   h?.unmount();
+  window.innerWidth = PHONE; // a test may have widened the window: the suite default is a phone
   setOnline(true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -258,8 +260,21 @@ describe('Cerrar Rendición (Enviar a Drive)', () => {
 describe('Exportar -> "Rendición en Google Sheets" (the same Sheet and delivery from the project screen)', () => {
   const openExport = async () => {
     await click(h.host.querySelector('[data-testid="project-card"]'));
+    await setViewport(DESKTOP); // "Rendición en Google Sheets" is a desktop option
     await click(q('ws-export'));
   };
+
+  it('phone (< 1024 px): the export sheet of the real app has the PDFs and Drive but no "Rendición en Google Sheets"', async () => {
+    h = createHost(App);
+    await h.mount();
+    await flush(100);
+    await click(h.host.querySelector('[data-testid="project-card"]'));
+    await click(q('ws-export'));
+    expect(q('export-client')).not.toBeNull();
+    expect(q('export-logbook')).not.toBeNull();
+    expect(q('export-xlsx')).toBeNull();
+    expect(q('export-sheet').textContent).not.toContain('Google Sheets');
+  }, 30_000);
 
   it('online: the export sheet creates / refreshes the live Sheet in the project folder, toasts, closes and downloads nothing', async () => {
     const download = vi.spyOn(URL, 'createObjectURL');
@@ -314,6 +329,7 @@ describe('Exportar -> "Rendición en Google Sheets" (the same Sheet and delivery
       await click(q('tab-history'));
       await click(h.host.querySelector('[data-testid="project-card"]'));
       expect(q('project-postmortem')).not.toBeNull();
+      await setViewport(DESKTOP); // "Rendición en Google Sheets" is a desktop option
       await click(q('pm-export'));
     };
 

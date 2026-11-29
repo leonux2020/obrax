@@ -9,6 +9,7 @@ import ProjectWorkspace from '../src/components/ProjectWorkspace.jsx';
 import ReceiptSheet from '../src/components/ReceiptSheet.jsx';
 import ToastHost from '../src/components/workspace/ToastHost.jsx';
 import Dock, { CopilotDockContext } from '../src/components/workspace/Dock.jsx';
+import { setViewport, PHONE, DESKTOP } from './helpers/viewport.js';
 import { newProject, toDayString } from '../src/lib/projects.js';
 import { computeAll } from '../src/lib/engine.js';
 import { padInit, padReduce, padValue, padDisplay } from '../src/lib/numpad.js';
@@ -175,6 +176,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  window.innerWidth = PHONE; // a test may have widened the window: the suite default is a phone
   host.remove();
   localStorage.clear();
   vi.restoreAllMocks();
@@ -286,9 +288,12 @@ describe('ProjectWorkspace: three zones', () => {
     expect(q('ws-zone-c').querySelectorAll('button')).toHaveLength(3);
     expect(q('ws-zone-c').className).toMatch(/fixed inset-x-0 bottom-0/);
     await click(q('ws-export'));
-    expect(['client', 'tech', 'xlsx'].map((k) => !!q(`export-${k}`))).toEqual([true, true, true]);
+    // phone: the 3 offline PDFs; the accounts Sheet is a desktop option
+    expect(['client', 'tech', 'logbook'].map((k) => !!q(`export-${k}`))).toEqual([true, true, true]);
+    expect(q('export-xlsx')).toBeNull();
     expect(q('export-client').textContent).toMatch(/Cliente/);
     expect(q('export-tech').textContent).toMatch(/Contratista/);
+    await setViewport(DESKTOP); // the open sheet follows the window
     expect(q('export-xlsx').textContent).toMatch(/Rendición/);
   });
 
@@ -315,6 +320,7 @@ describe('ProjectWorkspace: three zones', () => {
   });
 
   it('the export sheet of a project without notes: PDF Bitácora is there but disabled; the other buttons are intact', async () => {
+    await setViewport(DESKTOP); // all four options (the Sheet is desktop only)
     await mount({ initial: mk() });
     await click(q('ws-export'));
     expect(q('export-logbook')).not.toBeNull();

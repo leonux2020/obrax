@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 // Export sheet "Zero Stress": clean grey line icons (no emoji), one-line hints, and ONLY the client PDF is highlighted.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '../src/lib/i18n.jsx';
 import ExportSheet from '../src/components/workspace/ExportSheet.jsx';
 import { DICT } from '../src/lib/dict.js';
+import { setViewport, PHONE, DESKTOP } from './helpers/viewport.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement;
@@ -20,12 +23,14 @@ const mount = async (lang = 'it', props = {}) => {
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/u;
 
 beforeEach(() => {
+  window.innerWidth = DESKTOP; // "Rendición en Google Sheets" is a desktop option: the groups below are described on a desktop-width window unless a test says otherwise
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
 });
 afterEach(() => {
   act(() => root.unmount());
+  window.innerWidth = PHONE; // the suite default (tests/setup/device-env.js)
   host.remove();
 });
 
@@ -159,6 +164,50 @@ describe('two clear groups: PDFs to share (offline) and cloud backup', () => {
     expect(q('export-logbook').disabled).toBe(true); // busy
     await act(async () => release('cancelled'));
     expect(q('export-logbook').disabled).toBe(false);
+  });
+
+  it('phone (< 1024 px): "Rendición en Google Sheets" is not offered; the 3 offline PDFs and Drive stay', async () => {
+    window.innerWidth = PHONE;
+    await mount('es', { hasLogs: true });
+    expect(q('export-xlsx')).toBeNull();
+    expect([...q('export-group-share').querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-client', 'export-tech', 'export-logbook']);
+    expect([...q('export-group-cloud').querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-drive']);
+    expect(document.body.textContent).not.toContain('Google Sheets');
+  });
+
+  it('phone without onSync: no empty "Respaldo en la nube" heading', async () => {
+    window.innerWidth = PHONE;
+    await mount('es', { hasLogs: true, onSync: null });
+    expect(q('export-xlsx')).toBeNull();
+    expect(q('export-drive')).toBeNull();
+    expect(q('export-group-cloud')).toBeNull();
+    expect(document.body.textContent).not.toContain('Respaldo en la nube');
+    expect(q('export-group-share')).not.toBeNull();
+  });
+
+  it('desktop (>= 1024 px) keeps both cloud options, and without onSync the Sheets button still has its heading', async () => {
+    await mount('es', { hasLogs: true });
+    expect([...q('export-group-cloud').querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-drive', 'export-xlsx']);
+    await mount('es', { hasLogs: true, onSync: null });
+    expect([...q('export-group-cloud').querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['export-xlsx']);
+    expect(q('export-group-cloud').textContent).toContain('Respaldo en la nube');
+  });
+
+  it('the edge is exactly 1024 px, and the sheet follows the window live (resize)', async () => {
+    window.innerWidth = 1023;
+    await mount('es');
+    expect(q('export-xlsx')).toBeNull();
+    await setViewport(1024);
+    expect(q('export-xlsx')).not.toBeNull();
+    await setViewport(PHONE);
+    expect(q('export-xlsx')).toBeNull();
+    expect(q('export-drive')).not.toBeNull();
+  });
+
+  it('the desktop detector is the app one (useIsDesktop), not a second rule', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/components/workspace/ExportSheet.jsx'), 'utf8');
+    expect(src).toMatch(/import \{ useIsDesktop \} from '\.\.\/\.\.\/lib\/useIsDesktop\.js'/);
+    expect(src).not.toMatch(/matchMedia|innerWidth|1024/);
   });
 
   it('defence in depth: without a way to deliver the Sheet (canSheet=false) "Rendición" is disabled and never fires; by default it stays enabled', async () => {

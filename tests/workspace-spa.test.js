@@ -18,6 +18,7 @@ import { flushUserPrices } from '../src/lib/priceFeed.js';
 import { resetToasts } from '../src/lib/notify.js';
 import { freezeQuote } from '../src/lib/signature.js';
 import { runExport } from '../src/lib/exportActions.js';
+import { setViewport, PHONE, DESKTOP } from './helpers/viewport.js';
 import { calendarDays, partidaMachines, rentRows, setMachineOn, toggleMachine, withAdvance, withMachinery, withProjectDates, withWorker, withWorkerEdited, withoutAdvance, withoutWorker } from '../src/lib/workspaceModel.js';
 import { MACHINE_IDS } from '../src/lib/machinery.js';
 import { loadWorkers, saveWorkers } from '../src/lib/workers.js';
@@ -864,9 +865,11 @@ describe('PDF Cliente + client signature', () => {
     await click(q('export-tech'));
     expect(runExport.mock.calls[0][0]).toBe('tech');
     expect(q('sig-stub')).toBeNull();
+    await setViewport(DESKTOP); // "Rendición en Google Sheets" is a desktop option
     await click(q('ws-export'));
     await click(q('export-xlsx'));
     expect(runExport.mock.calls[1][0]).toBe('xlsx');
+    await setViewport(PHONE);
   });
 
   it('an already signed quote exports the client PDF straight away', async () => {

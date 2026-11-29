@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
+import { useIsDesktop } from '../../lib/useIsDesktop.js';
 import BottomSheet from '../BottomSheet.jsx';
 import { BookOpenIcon, CloudUploadIcon, FileCogIcon, FileSignatureIcon, TableIcon } from './icons.jsx';
 
@@ -23,6 +24,7 @@ const HEADING = 'px-1 text-xs font-light text-neutral-400';
  */
 export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false, hasLogs = false, canSheet = true }) {
   const { t } = useI18n();
+  const desktop = useIsDesktop(); // the app's own desktop rule: the accounts Sheet is a desktop option; the phone keeps the PDFs and the Drive sync
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(false);
 
@@ -70,41 +72,45 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
           </ul>
         </section>
 
-        <section data-testid="export-group-cloud">
-          <h3 className={HEADING}>{t('ws.export.groupCloud')}</h3>
-          <ul className="mt-2 space-y-2">
-            {onSync && (
-              <li>
-                <button
-                  type="button"
-                  disabled={syncing || Boolean(busy)}
-                  onClick={() => {
-                    onSync(); // runs in the background (a toast tells the progress): the sheet closes and the user keeps working
-                    onClose();
-                  }}
-                  data-testid="export-drive"
-                  className={`${CARD} ${NEUTRAL}`}
-                >
-                  <CloudUploadIcon size={28} className="text-neutral-400" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-base font-semibold">{syncing ? t('dossier.syncing') : t('ws.export.drive')}</span>
-                    <span className="block text-xs text-neutral-400">{t('ws.export.driveHint')}</span>
-                  </span>
-                </button>
-              </li>
-            )}
-            <li>
-              {/* secondary weight: the accounts sheet must not be mistaken for the full expediente sync above */}
-              <button type="button" disabled={off('xlsx')} onClick={() => run('xlsx')} data-testid="export-xlsx" className={`${CARD} ${NEUTRAL}`}>
-                <TableIcon size={28} className="text-neutral-400" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-base font-light text-neutral-300">{busy === 'xlsx' ? t('pdf.generating') : t('ws.export.xlsx')}</span>
-                  <span className="block text-xs text-neutral-400">{t('ws.export.xlsxHint')}</span>
-                </span>
-              </button>
-            </li>
-          </ul>
-        </section>
+        {(onSync || desktop) && ( // no empty heading: on a phone without Drive sync there is nothing to list
+          <section data-testid="export-group-cloud">
+            <h3 className={HEADING}>{t('ws.export.groupCloud')}</h3>
+            <ul className="mt-2 space-y-2">
+              {onSync && (
+                <li>
+                  <button
+                    type="button"
+                    disabled={syncing || Boolean(busy)}
+                    onClick={() => {
+                      onSync(); // runs in the background (a toast tells the progress): the sheet closes and the user keeps working
+                      onClose();
+                    }}
+                    data-testid="export-drive"
+                    className={`${CARD} ${NEUTRAL}`}
+                  >
+                    <CloudUploadIcon size={28} className="text-neutral-400" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-semibold">{syncing ? t('dossier.syncing') : t('ws.export.drive')}</span>
+                      <span className="block text-xs text-neutral-400">{t('ws.export.driveHint')}</span>
+                    </span>
+                  </button>
+                </li>
+              )}
+              {desktop && (
+                <li>
+                  {/* secondary weight: the accounts sheet must not be mistaken for the full expediente sync above */}
+                  <button type="button" disabled={off('xlsx')} onClick={() => run('xlsx')} data-testid="export-xlsx" className={`${CARD} ${NEUTRAL}`}>
+                    <TableIcon size={28} className="text-neutral-400" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-light text-neutral-300">{busy === 'xlsx' ? t('pdf.generating') : t('ws.export.xlsx')}</span>
+                      <span className="block text-xs text-neutral-400">{t('ws.export.xlsxHint')}</span>
+                    </span>
+                  </button>
+                </li>
+              )}
+            </ul>
+          </section>
+        )}
       </div>
       {error && (
         <p role="alert" data-testid="export-error" className="mt-3 text-sm font-semibold text-red-400">

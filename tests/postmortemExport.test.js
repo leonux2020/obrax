@@ -9,6 +9,7 @@ import { I18nProvider } from '../src/lib/i18n.jsx';
 import PostMortem from '../src/components/PostMortem.jsx';
 import { newProject } from '../src/lib/projects.js';
 import { runExport } from '../src/lib/exportActions.js';
+import { PHONE, DESKTOP } from './helpers/viewport.js';
 
 vi.mock('../src/lib/exportActions.js', async (orig) => {
   const real = await orig();
@@ -29,6 +30,7 @@ const mount = (props = {}) =>
   });
 
 beforeEach(() => {
+  window.innerWidth = DESKTOP; // "Rendición en Google Sheets" is a desktop option
   runExport.mockClear();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -36,6 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  window.innerWidth = PHONE; // the suite default (tests/setup/device-env.js)
   host.remove();
 });
 
@@ -55,6 +58,14 @@ describe('PostMortem export sheet', () => {
     expect(onSendSheet).toHaveBeenCalledWith(project.id);
     expect(q('export-error')).toBeNull();
     expect(q('export-sheet')).toBeNull(); // done: the sheet closed
+  });
+
+  it('on a phone (< 1024 px) the finished job offers no Sheets button at all; the PDFs and the Bitácora stay', async () => {
+    window.innerWidth = PHONE;
+    await mount({ onSendSheet: vi.fn() });
+    await click(q('pm-export'));
+    expect(q('export-xlsx')).toBeNull();
+    for (const id of ['export-client', 'export-tech', 'export-logbook']) expect(q(id), id).not.toBeNull();
   });
 
   it('without onSendSheet: the Sheets button is disabled (nothing can fire the avoidable error) and the rest of the sheet still works', async () => {
