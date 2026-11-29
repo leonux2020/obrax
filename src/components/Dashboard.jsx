@@ -5,10 +5,12 @@ import { projectTotal } from '../lib/projectTotals.js';
 import { projectMarket } from '../lib/ledger.js';
 import { isClosed, projectLevel, projectTitle, sortProjects } from '../lib/projects.js';
 import { usePro } from '../lib/usePro.js';
+import { useIsDesktop } from '../lib/useIsDesktop.js';
 import { Logo, Wordmark } from './ui.jsx';
 import BackupBadge from './BackupBadge.jsx';
 import { LEVEL_COLOR } from './levelStyle.js';
 import ProjectCard from './ProjectCard.jsx';
+import DesktopHealthPanel from './DesktopHealthPanel.jsx';
 import GlobalAlerts from './GlobalAlerts.jsx';
 import { BellIcon } from './workspace/icons.jsx';
 
@@ -45,6 +47,7 @@ export default function Dashboard({ projects, tab, onTab, onNew, onOpen, onPro, 
   const pro = usePro();
   const { t, moneyIn } = useI18n();
   const now = useNow();
+  const desktop = useIsDesktop(); // the app's own desktop rule: the "Salud de obra" panel is a desktop-only extra
   const [alertsOpen, setAlertsOpen] = useState(false);
 
   const { active, history } = useMemo(() => {
@@ -145,6 +148,8 @@ export default function Dashboard({ projects, tab, onTab, onNew, onOpen, onPro, 
           })}
         </ul>
       )}
+
+      {desktop && tab !== 'history' && <DesktopHealthPanel projects={active} now={now} onOpen={onOpen} />}
 
       <div role="tablist" aria-label={t('nav.projects')} className="mb-3 grid grid-cols-2 border-b border-neutral-700/50">
         {[
