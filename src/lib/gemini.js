@@ -79,12 +79,67 @@ async function retryAfterOf(res, nowMs) {
   return 0;
 }
 
+/** The text of an answer (every text part of the first candidate, joined; untrimmed), or ''. */
+export const candidateText = (payload) => {
+  const parts = payload?.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts) ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+};
+
+/**
+ * Reads a `text/event-stream` answer: every `data: {json}` event with new text grows the accumulated text and calls `onText(accumulated)`. Lines that a network
+ * read cut in two are kept until their end arrives (a multi-byte letter too: `TextDecoder` streams); blank lines, `:` comments, other fields, `[DONE]` and
+ * unparsable events are skipped. Resolves with an answer shaped like the JSON one (`candidates[0].content.parts[0].text` + the `promptFeedback` if one came).
+ * The reader is cancelled in `finally` (end, error or abort), so no connection stays open; aborting `signal` ends a pending read.
+ */
+async function readSse(res, signal, onText) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const stop = () => Promise.resolve(reader.cancel?.()).catch(() => {});
+  signal.addEventListener('abort', stop);
+  let tail = '';
+  let full = '';
+  let promptFeedback;
+  const feed = (line) => {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let event;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (event?.promptFeedback) promptFeedback = event.promptFeedback;
+    const piece = candidateText(event);
+    if (piece) onText((full += piece));
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const lines = (tail + decoder.decode(value, { stream: true })).split(/\r\n|\r|\n/);
+      tail = lines.pop();
+      lines.forEach(feed);
+    }
+    if (signal.aborted) throw new Error('aborted'); // a cancelled reader looks like a clean end: it is not
+    feed(tail + decoder.decode());
+    return { candidates: [{ content: { parts: [{ text: full }] } }], ...(promptFeedback ? { promptFeedback } : {}) };
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stop();
+  }
+}
+
 /**
  * The transport shared by every kind of request (documents, prices, the Copilot chat): ONE POST per model with the fallback list, the per-attempt and total
  * time limits, the typed failures above and the 429 reading. Resolves with Google's raw JSON answer, or throws InvoiceError. No prompt, no key lookup:
  * `bodyFor(model)` builds the request and `key` is already the clean user's key.
+ * `onChunk(accumulatedText)` (optional) asks for the progressive answer: the very same request goes to `:streamGenerateContent?alt=sse` and the words are handed
+ * over as they arrive (the stream ends with the call's deadline). A `application/json` answer (or no readable body) is read as always and `onChunk` gets the
+ * full text once; without `onChunk` nothing changes. A stream cut after words were shown is a `network` failure (no restart: the text never jumps back).
  */
-export async function geminiGenerate({ bodyFor, key, fetchImpl = globalThis.fetch, signal, attemptMs = GEMINI_LIMITS.attemptMs, now = Date.now, deadline = now() + GEMINI_LIMITS.totalMs, models = [DEFAULT_MODEL, FALLBACK_MODEL] }) {
+export async function geminiGenerate({ bodyFor, key, fetchImpl = globalThis.fetch, signal, attemptMs = GEMINI_LIMITS.attemptMs, now = Date.now, deadline = now() + GEMINI_LIMITS.totalMs, models = [DEFAULT_MODEL, FALLBACK_MODEL], onChunk }) {
+  const streamed = typeof onChunk === 'function';
   let last = new InvoiceError('upstream');
   for (const model of models) {
     if (signal?.aborted) throw new InvoiceError('cancelled');
@@ -96,7 +151,7 @@ export async function geminiGenerate({ bodyFor, key, fetchImpl = globalThis.fetc
     signal?.addEventListener?.('abort', onAbort);
     let res;
     try {
-      res = await fetchImpl(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+      res = await fetchImpl(`${GEMINI_BASE}/${encodeURIComponent(model)}${streamed ? ':streamGenerateContent?alt=sse' : ':generateContent'}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify(bodyFor(model)),
@@ -127,8 +182,29 @@ export async function geminiGenerate({ bodyFor, key, fetchImpl = globalThis.fetc
       if (RETRY_STATUS.has(res.status)) continue;
       throw last;
     }
+    if (streamed && /text\/event-stream/i.test(res.headers?.get?.('content-type') ?? '') && typeof res.body?.getReader === 'function') {
+      let shown = false;
+      const ctl2 = new AbortController();
+      const stopStream = () => ctl2.abort();
+      const streamTimer = setTimeout(stopStream, Math.max(0, deadline - now()));
+      signal?.addEventListener?.('abort', stopStream);
+      try {
+        return await readSse(res, ctl2.signal, (text) => ((shown = true), onChunk(text)));
+      } catch {
+        if (signal?.aborted) throw new InvoiceError('cancelled');
+        last = new InvoiceError(ctl2.signal.aborted ? 'timeout' : 'network');
+        if (shown || last.code === 'timeout') throw last;
+        continue; // nothing was shown yet: the next model gets its chance
+      } finally {
+        clearTimeout(streamTimer);
+        signal?.removeEventListener?.('abort', stopStream);
+      }
+    }
     try {
-      return await res.json();
+      const payload = await res.json();
+      const text = streamed ? candidateText(payload) : '';
+      if (text) onChunk(text); // the plain JSON answer, handed over in one piece
+      return payload;
     } catch {
       last = new InvoiceError('upstream');
     }

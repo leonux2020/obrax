@@ -105,15 +105,23 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     pending.current = ctl;
     let answer = '';
     let failure = null;
+    let live = 0; // id of the answer bubble that grows while the words arrive (0 = nothing streamed: the answer comes in one piece)
+    const onChunk = (partial) => {
+      const shown = cleanReply(partial);
+      if (!alive.current || ctl.signal.aborted || !shown) return;
+      if (!live) live = seq.current += 1;
+      setMessages((list) => (list.some((m) => m.id === live) ? list.map((m) => (m.id === live ? { ...m, text: shown } : m)) : [...list, { id: live, role: 'agent', text: shown }].slice(-COPILOT_LIMITS.historyMessages)));
+    };
     try {
-      answer = cleanReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, ...(image ? { image } : {}) }));
+      answer = cleanReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, onChunk, ...(image ? { image } : {}) }));
     } catch (err) {
       failure = err; // a failing agent never breaks the panel: it says so, quietly
     }
     pending.current = null;
     if (!alive.current) return;
-    if (answer) push('agent', answer);
-    else push('agent', t(copilotErrorKey(failure)), true);
+    const final = answer ? { text: answer } : { text: t(copilotErrorKey(failure)), error: true };
+    if (live) setMessages((list) => list.map((m) => (m.id === live ? { ...m, ...final } : m))); // the streamed bubble becomes the final one: never a second bubble
+    else push('agent', final.text, Boolean(final.error));
     setThinking(false);
   };
 
@@ -150,7 +158,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
               </p>
             </li>
           ))}
-          {thinking && (
+          {thinking && messages[messages.length - 1]?.role !== 'agent' && ( // the dots wait for the first words; once the answer bubble exists it is the sign of life
             <li className="flex justify-start" data-testid="agent-thinking" aria-label={t('studio.chat.thinking')}>
               <span className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-white/5 px-3.5 py-3" aria-hidden="true">
                 {[0, 1, 2].map((i) => (

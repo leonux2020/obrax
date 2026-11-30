@@ -10,7 +10,7 @@
 // Failures are typed (`InvoiceError.code`, the same ones as the receipt scanner: no_key, bad_key, rate_limited, network, timeout, upstream, unreadable...) and the
 // panel turns each one into a quiet sentence; the agent never throws anything else.
 
-import { InvoiceError, geminiGenerate, GEMINI_LIMITS, parseImageDataUrl } from './gemini.js';
+import { InvoiceError, candidateText, geminiGenerate, GEMINI_LIMITS, parseImageDataUrl } from './gemini.js';
 import { getGeminiKey } from './geminiKey.js';
 import { DEFAULT_MODEL, FALLBACK_MODEL, thinkingFor } from './geminiRequests.js';
 import { expensesTotal } from './ledger.js';
@@ -287,20 +287,18 @@ export function buildChatRequest({ question, context = '', turns = [], model = F
 }
 
 /** The text of Gemini's answer (every text part joined), or ''. */
-export function chatText(payload) {
-  const parts = payload?.candidates?.[0]?.content?.parts;
-  return Array.isArray(parts) ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('').trim() : '';
-}
+export const chatText = (payload) => candidateText(payload).trim();
 
 /**
  * THE agent: Gemini + the local data of the job.
  * @param getContext  () => string, called on EVERY question (the data is read right when the user sends it, never cached); it may throw: the agent then answers without data
  * @param getKey      () => the user's key ('' = none, and nothing is sent)
+ * @param onChunk (per question, in the options of the reply) (accumulatedText) => void: the answer as it arrives; the returned promise still resolves the full text
  * @param getLocalScope  () => { project, projects?, budget? } of the OPEN job (or null): enables the on-device shortcut of tryLocalCopilotAnswer for questions without a photo
  * @param fetchImpl   injectable fetch (tests)
  */
 export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiKey, fetchImpl, models = COPILOT_MODELS, now = Date.now, getLocalScope = null } = {}) {
-  return async (text, { history = [], signal, image: photo = null, lang } = {}) => {
+  return async (text, { history = [], signal, image: photo = null, lang, onChunk } = {}) => {
     const question = clean(text, COPILOT_LIMITS.inputChars);
     if (!question && !photo) return '';
     if (!photo && typeof getLocalScope === 'function') {
@@ -330,6 +328,16 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       context = ''; // silent healing: a context that cannot be built never stops the conversation
     }
     const turns = historyToTurns(history);
+    const listener =
+      typeof onChunk === 'function'
+        ? (partial) => {
+            try {
+              onChunk(partial);
+            } catch {
+              /* a listener that fails never breaks the answer */
+            }
+          }
+        : undefined;
     const payload = await geminiGenerate({
       bodyFor: (model) => buildChatRequest({ question, context, turns, model, image, guard: true }),
       key,
@@ -337,6 +345,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       signal,
       models,
       now,
+      onChunk: listener, // progressive words: only questions that reach the network get here (a local answer returned above)
       attemptMs: GEMINI_LIMITS.attemptMs,
       deadline: now() + GEMINI_LIMITS.totalMs,
     });
