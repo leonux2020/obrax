@@ -56,6 +56,8 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Recordatorio · {project}: {text}",
     "studio.chat.act.remove_reminder": "Quitar recordatorio: {text}",
     "studio.chat.act.due": "para {date}",
+    "studio.chat.call.to": "Llamar a {name}",
+    "studio.chat.call.client": "Cliente de la obra",
   },
   en: {
     "form.advanced": "Advanced settings",
@@ -112,6 +114,8 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Reminder · {project}: {text}",
     "studio.chat.act.remove_reminder": "Remove reminder: {text}",
     "studio.chat.act.due": "for {date}",
+    "studio.chat.call.to": "Call {name}",
+    "studio.chat.call.client": "Job client",
   },
   pt: {
     "form.advanced": "Ajustes avançados",
@@ -168,6 +172,8 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Lembrete · {project}: {text}",
     "studio.chat.act.remove_reminder": "Remover lembrete: {text}",
     "studio.chat.act.due": "até {date}",
+    "studio.chat.call.to": "Ligar para {name}",
+    "studio.chat.call.client": "Cliente da obra",
   },
   fr: {
     "form.advanced": "Réglages avancés",
@@ -224,6 +230,8 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Rappel · {project} : {text}",
     "studio.chat.act.remove_reminder": "Supprimer le rappel : {text}",
     "studio.chat.act.due": "pour le {date}",
+    "studio.chat.call.to": "Appeler {name}",
+    "studio.chat.call.client": "Client du chantier",
   },
   it: {
     "form.advanced": "Impostazioni avanzate",
@@ -280,6 +288,8 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Promemoria · {project}: {text}",
     "studio.chat.act.remove_reminder": "Rimuovi promemoria: {text}",
     "studio.chat.act.due": "per il {date}",
+    "studio.chat.call.to": "Chiama {name}",
+    "studio.chat.call.client": "Cliente del cantiere",
   },
   de: {
     "form.advanced": "Erweiterte Einstellungen",
@@ -336,5 +346,7 @@ export const P11 = {
     "studio.chat.act.add_reminder_project": "Erinnerung · {project}: {text}",
     "studio.chat.act.remove_reminder": "Erinnerung entfernen: {text}",
     "studio.chat.act.due": "für den {date}",
+    "studio.chat.call.to": "{name} anrufen",
+    "studio.chat.call.client": "Bauherr",
   },
 };

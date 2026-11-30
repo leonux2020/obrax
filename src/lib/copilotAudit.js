@@ -18,7 +18,33 @@ import { computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js'
 import { isClosed } from './projects.js';
 import { analyzeWeatherAlerts, weatherPlace } from './weather.js';
 import { readCardWeather } from './weatherService.js';
-import { budgetOf, formatMoney } from './copilot.js'; // function declarations, used only when called (the import cycle with copilot.js is harmless)
+import { projectTotal } from './projectTotals.js';
+import { getRegion } from './regions.js';
+
+// ---- money and budget (the ONE home of both; copilot.js imports them and re-exports `formatMoney`: the dependency goes copilot.js -> copilotAudit.js, never back) ----
+/** An amount in the money of the project's market (its currency, locale and decimals); a plain number when the market is unknown. Never throws. */
+export function formatMoney(project, amount) {
+  const n = Number(amount);
+  const value = Number.isFinite(n) ? n : 0;
+  const region = getRegion(project?.draft?.regionCode);
+  if (!region) return String(Math.round(value * 100) / 100);
+  try {
+    return new Intl.NumberFormat(region.locale, { style: 'currency', currency: region.currency, minimumFractionDigits: region.digits, maximumFractionDigits: region.digits }).format(value);
+  } catch {
+    return String(Math.round(value * 100) / 100);
+  }
+}
+
+/** The budget to compare with: the one given when it is a number > 0, else the project's own quote total, else null. */
+export function budgetOf(project, budget, now) {
+  if (typeof budget === 'number' && Number.isFinite(budget) && budget > 0) return budget;
+  try {
+    const total = projectTotal(project, now);
+    return typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : null;
+  } catch {
+    return null;
+  }
+}
 
 export const AUDIT = Object.freeze({ budgetWarnPct: 85, budgetDangerPct: 100, staleDays: 7, weatherDays: 7, priceSpikePct: 20, priceRecentDays: 30, priorPrices: 2 });
 

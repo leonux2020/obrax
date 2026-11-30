@@ -1,6 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
 import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang, hideActionTag, normalizeReply } from '../lib/copilot.js';
+import { sanitizeTelHref } from '../lib/copilotContacts.js';
 import { ACCENTS, loadVoicePrefs, saveVoicePrefs, speakCopilotText, speechRecognitionLocale, stopCopilotSpeech } from '../lib/copilotVoice.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { PhotoError, compressImage } from '../lib/photos.js';
@@ -20,6 +21,21 @@ const BackIcon = () => (
     <path d="M15 5l-7 7 7 7" />
   </svg>
 );
+
+const PhoneIcon = () => (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="phone">
+    <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z" />
+  </svg>
+);
+
+/** The card data of a call, only when its href is a plain tel: link (the href is re-checked here: whatever else came never becomes a link). */
+const safeCall = (c) => {
+  const href = c && typeof c.href === 'string' ? sanitizeTelHref(c.href.replace(/^tel:/, '')) : null;
+  return href && c.name ? { ...c, href } : null;
+};
+
+/** "Plomero · Casa Silva": the trade (or "Cliente de la obra") and the job; either may be missing. */
+const callSubtitle = (c, t) => [c.role ? t(c.role === 'client' ? 'studio.chat.call.client' : `ws.spec.${c.role}`) : '', c.projectName].filter(Boolean).join(' · ');
 
 const CameraIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="camera">
@@ -220,6 +236,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     pending.current = ctl;
     let answer = '';
     let proposal = null;
+    let call = null; // { target, candidates }: the one-tap tel: card (nothing dials by itself)
     let failure = null;
     let live = 0; // id of the answer bubble that grows while the words arrive (0 = nothing streamed: the answer comes in one piece)
     const onChunk = (partial) => {
@@ -232,12 +249,15 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
       const got = normalizeReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, onChunk, ...(image ? { image } : {}) }));
       answer = got.text;
       if (got.proposedAction && onApplyAction) proposal = { action: got.proposedAction, preview: got.preview || {}, state: 'pending', lang: detectQuestionLang(text, lang) };
+      const target = safeCall(got.callTarget);
+      const candidates = (got.callCandidates ?? []).map(safeCall).filter(Boolean).slice(0, 3);
+      if (target || candidates.length) call = { target, candidates: target ? [] : candidates };
     } catch (err) {
       failure = err; // a failing agent never breaks the panel: it says so, quietly
     }
     pending.current = null;
     if (!alive.current) return;
-    const final = answer ? { text: answer, ...(proposal ? { proposal } : {}) } : { text: t(copilotErrorKey(failure)), error: true };
+    const final = answer ? { text: answer, ...(proposal ? { proposal } : {}), ...(call ? { call } : {}) } : { text: t(copilotErrorKey(failure)), error: true };
     if (live) setMessages((list) => list.map((m) => (m.id === live ? { ...m, ...final } : m))); // the streamed bubble becomes the final one: never a second bubble
     else setMessages((list) => [...list, { id: (seq.current += 1), role: 'agent', ...final }].slice(-COPILOT_LIMITS.historyMessages));
     setThinking(false);
@@ -326,6 +346,43 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
                 {m.photo && <span className="block text-xs font-light text-neutral-300">{t('studio.chat.photo.sent')}</span>}
               </p>
             </li>
+            {m.call && (
+              <li className="flex justify-start">
+                <div data-testid="agent-call" className="w-full max-w-[85%] space-y-2">
+                  {m.call.target && (
+                    <a
+                      href={m.call.target.href}
+                      data-testid="agent-call-link"
+                      aria-label={t('studio.chat.call.to', { name: m.call.target.name })}
+                      className="flex min-h-[56px] w-full items-center gap-3 rounded-2xl bg-brand px-4 py-2 text-black no-underline transition active:scale-95 active:opacity-70"
+                    >
+                      <PhoneIcon />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-base font-normal">{m.call.target.name}</span>
+                        <span className="block truncate text-xs font-normal text-black/70">{callSubtitle(m.call.target, t)}</span>
+                      </span>
+                      <span className="shrink-0 text-base font-normal">{m.call.target.phone}</span>
+                    </a>
+                  )}
+                  {m.call.candidates.map((c) => (
+                    <a
+                      key={c.href + c.name}
+                      href={c.href}
+                      data-testid="agent-call-candidate"
+                      aria-label={t('studio.chat.call.to', { name: c.name })}
+                      className="flex min-h-[44px] w-full items-center gap-3 rounded-2xl bg-white/10 px-4 py-2 text-neutral-100 no-underline transition active:scale-95 active:opacity-70"
+                    >
+                      <PhoneIcon />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-normal">{c.name}</span>
+                        {callSubtitle(c, t) && <span className="block truncate text-xs font-light text-neutral-400">{callSubtitle(c, t)}</span>}
+                      </span>
+                      <span className="shrink-0 text-sm font-light">{c.phone}</span>
+                    </a>
+                  ))}
+                </div>
+              </li>
+            )}
             {m.proposal && onApplyAction && (
               <li className="flex justify-start">
                 <div data-testid="agent-action" data-state={m.proposal.state} className="max-w-[85%] space-y-2 rounded-2xl bg-white/5 px-3.5 py-3">

@@ -17,10 +17,10 @@ import { baseOf } from './fx.js';
 import { dayOf, expensesTotal } from './ledger.js';
 import { extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
 import { computeBurnRate, computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js';
-import { projectTotal } from './projectTotals.js';
 import { isClosed } from './projects.js';
-import { dayWord, daysBetween, dayStamp, detectProjectBlindSpots, formatBlindSpotQuestion, RISK_WORDS, weatherRiskOf } from './copilotAudit.js'; // the auditor reads the weather from the CACHE only: nothing here asks the network
-import { getRegion } from './regions.js';
+import { budgetOf, dayWord, daysBetween, dayStamp, detectProjectBlindSpots, formatBlindSpotQuestion, formatMoney, RISK_WORDS, weatherRiskOf } from './copilotAudit.js'; // the auditor reads the weather from the CACHE only: nothing here asks the network
+import { collectDirectoryContacts, findContactForCall, fold, sanitizeTelHref } from './copilotContacts.js';
+import { loadWorkers } from './workers.js';
 
 export const COPILOT_LIMITS = Object.freeze({
   inputChars: 500, // what one message may hold
@@ -113,18 +113,6 @@ const SKILL_KEYWORDS = Object.freeze({
   terreno: [/\bexcavacion/, /\baltura/, /\belectric/, /\bhumedad/, /\bgrieta/, /\bseguridad/, /\bepp\b/],
   logistica: [/\bcuadrilla/, /\bdias?\b/, /\brendimiento/, /\bcompra/, /\bsobrante/, /\bcronograma/, /\bplazo/],
 });
-
-/** Lower case, without accents, "m²" -> "m2", punctuation gone, one space between words. */
-const fold = (v) =>
-  typeof v === 'string'
-    ? v
-        .normalize('NFKD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[¿?¡!.,;:()"]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    : '';
 
 /** The ONE micro-skill of a question: 'terreno' for any photo, else the skill with most keywords (a tie goes to the first of cubicacion, finanzas, terreno, logistica); null = none. */
 export function selectConstructionSkill(question, { hasImage = false } = {}) {
@@ -287,29 +275,7 @@ function compareHealth(text, { project, projects, budget, when, lang }) {
 
 const fill = (s, params) => Object.entries(params).reduce((out, [k, v]) => out.split(`{${k}}`).join(String(v)), s);
 
-/** An amount in the money of the project's market (its currency, locale and decimals); a plain number when the market is unknown. Never throws. */
-export function formatMoney(project, amount) {
-  const n = Number(amount);
-  const value = Number.isFinite(n) ? n : 0;
-  const region = getRegion(project?.draft?.regionCode);
-  if (!region) return String(Math.round(value * 100) / 100);
-  try {
-    return new Intl.NumberFormat(region.locale, { style: 'currency', currency: region.currency, minimumFractionDigits: region.digits, maximumFractionDigits: region.digits }).format(value);
-  } catch {
-    return String(Math.round(value * 100) / 100);
-  }
-}
-
-/** The budget to compare with: the one given when it is a number > 0, else the project's own quote total, else null. */
-export function budgetOf(project, budget, now) {
-  if (typeof budget === 'number' && Number.isFinite(budget) && budget > 0) return budget;
-  try {
-    const total = projectTotal(project, now);
-    return typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : null;
-  } catch {
-    return null;
-  }
-}
+export { budgetOf, formatMoney }; // defined in copilotAudit.js (the lower layer): the public API of this module does not change
 
 // ---- 12A: the agenda on the device (reminders, alerts, logbook) --------------------------------------------------------------------------
 // ONE compact intent map (es / it / en, on text without accents) and short SPOKEN answers (2-3 items, no lists, no "/100"). Everything is read from the data of the
@@ -323,6 +289,12 @@ const ACTION_START = /^(?:(?:por favor|please|per favore) )?(?:anota\w*|apunta\w
 
 // priority: the audit, then the logbook, then the reminders, then the alerts (the first intent with a match wins); each language has its own words so the language of the answer is the one asked in
 const INTENTS = [
+  // "llama a…": an imperative at the START of the sentence (so "recuérdame llamar al gasfiter" is a reminder, not a call); what follows is who to call
+  ['call', {
+    es: /^(?:(?:por favor|oye|hey) )?(?:(?:llama(?:r|me)?|telefonea(?:r)?|telefonazo|comunicame|comunicarme)(?: (?:a|al|con))?|marcar? (?:a|al))(?= |$)/,
+    it: /^(?:(?:per favore|ehi) )?(?:chiama(?:re|mi)?|telefona(?:re|mi)?)(?: (?:a|al|il|con|lo|la))?(?= |$)/,
+    en: /^(?:(?:please|hey) )?(?:call|dial)(?: (?:up|to))?(?= |$)/,
+  }],
   ['audit', {
     es: /\b(que se me (esta )?pas(a|ando)|que me falta (por )?revisar|ves algo (raro|extrano)|puntos? ciegos?|revisa (esta |la |mi |mis |todas las )?(obra|obras|proyecto|proyectos))\b/,
     it: /\b(cosa mi (sfugge|sta sfuggendo)|controlla (il|questo|i|ogni) (cantiere|cantieri|progetto|progetti)|vedi (qualcosa|niente|nulla) di strano|punti ciechi)\b/,
@@ -523,6 +495,36 @@ function answerAgenda(found, text, opts, lang) {
   return { handled: true, text: said, source: 'local' };
 }
 
+// ---- 12C: "llama a…" (contacts of the device, a one-tap tel: card) ----------------------------------------------------------------------------------
+// 100 % local: the contacts are read from the projects and the directory of the device and NEVER travel to Gemini. A short sentence to be listened to + the data of the card.
+const CALL_TEXT = {
+  es: { who: '¿A quién quieres llamar?', ok: 'Encontré a {name}. Toca el botón para llamar.', many: 'Hay varios contactos que coinciden: {names}. ¿A cuál quieres llamar?', noPhone: 'No tengo un teléfono registrado para {name}.', none: 'No encontré a nadie con ese nombre en tus contactos.', and: 'y' },
+  it: { who: 'Chi vuoi chiamare?', ok: 'Ho trovato {name}. Tocca il pulsante per chiamare.', many: 'Ci sono più contatti: {names}. Quale vuoi chiamare?', noPhone: 'Non ho un numero salvato per {name}.', none: 'Non ho trovato nessuno con quel nome tra i tuoi contatti.', and: 'e' },
+  en: { who: 'Who do you want to call?', ok: 'I found {name}. Tap the button to call.', many: 'Several contacts match: {names}. Which one do you want to call?', noPhone: "I don't have a phone number saved for {name}.", none: 'I could not find anyone by that name in your contacts.', and: 'and' },
+};
+const callCard = (c) => ({ name: c.name, role: c.role, phone: c.phone, href: c.href, projectName: c.projectName });
+const joinNames = (names, and) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names[names.length - 1]}`);
+
+function answerCall(found, text, opts, lang) {
+  const language = found.langs.length === 1 ? found.langs[0] : detectQuestionLang(text, lang);
+  const w = CALL_TEXT[language] ?? CALL_TEXT.en;
+  const said = (extra) => ({ handled: true, source: 'local', ...extra });
+  const verb = found.hit.reduce((a, b) => (b.length > a.length ? b : a), '');
+  const query = text.slice(verb.length).trim();
+  if (!query) return said({ text: w.who });
+  const open = isObject(opts.project) ? [opts.project] : [];
+  const listed = Array.isArray(opts.projects) ? opts.projects : [];
+  const projects = [...listed, ...open.filter((p) => !listed.some((x) => x?.id === p.id))];
+  const activeProjectId = typeof opts.activeProjectId === 'string' && opts.activeProjectId ? opts.activeProjectId : isObject(opts.project) ? opts.project.id : '';
+  const workers = Array.isArray(opts.workers) ? opts.workers : loadWorkers(); // the directory of the device, read only now (a call is the one question that needs it)
+  const contacts = collectDirectoryContacts(projects, { activeProjectId, workers });
+  const res = findContactForCall(query, contacts, { activeProjectId });
+  if (res.status === 'ok') return said({ text: fill(w.ok, { name: flat(res.contact.name) }), callTarget: callCard(res.contact) });
+  if (res.status === 'ambiguous') return said({ text: fill(w.many, { names: joinNames(res.candidates.map((c) => flat(c.name)), w.and) }), callCandidates: res.candidates.map(callCard) });
+  if (res.status === 'no_phone') return said({ text: fill(w.noPhone, { name: flat(res.contact.name) }) });
+  return said({ text: w.none });
+}
+
 const AUDIT_ALL = /\b(obras|proyectos|cantieri|progetti|projects|jobs|sites|cartera|portafolio|portfolio)\b/; // plural: the whole portfolio, even with a job open
 
 /** The blind spots of the scope of a question: a named job, else the open job, else the portfolio (most urgent first). */
@@ -577,6 +579,7 @@ export function tryLocalCopilotAnswer(question, opts) {
     // the agenda (reminders, alerts, the logbook): words of the intent are taken out before looking for an "open request" (resumen de anotaciones, what did I write)
     const itext = intentText(typed);
     const found = matchIntent(itext);
+    if (found?.intent === 'call') return answerCall(found, itext, isObject(opts) ? opts : {}, lang); // before the "other topic" gate: "llama al cliente" is about a person, not about money
     if (found) {
       if (OTHER_TOPIC.test(text) || OPEN.test(found.hit.reduce((rest, h) => rest.replace(h, ' '), itext))) return NO;
       return answerAgenda(found, itext, isObject(opts) ? opts : {}, lang);
@@ -801,7 +804,19 @@ export function normalizeReply(value) {
   if (!isObject(value) || typeof value.text !== 'string') return plain('');
   const proposedAction = checked(value.proposedAction);
   const preview = proposedAction && isObject(value.preview) ? Object.fromEntries(['project', 'amount', 'reminder'].filter((k) => typeof value.preview[k] === 'string' && value.preview[k]).map((k) => [k, value.preview[k]])) : null;
-  return { ...plain(value.text), proposedAction, preview };
+  const callTarget = safeCallCard(value.callTarget);
+  const callCandidates = arr(value.callCandidates).map(safeCallCard).filter(Boolean).slice(0, 3);
+  return { ...plain(value.text), proposedAction, preview, ...(callTarget ? { callTarget } : {}), ...(callCandidates.length ? { callCandidates } : {}) };
+}
+
+/** The data of a call card as the panel may draw it: the href is re-derived from the digits (a `javascript:` or any odd link is dropped with the whole card). Or null. */
+function safeCallCard(c) {
+  if (!isObject(c)) return null;
+  const href = typeof c.href === 'string' ? sanitizeTelHref(c.href.replace(/^tel:/, '')) : null;
+  const name = flat(c.name, 80);
+  if (!href || !name) return null;
+  const shown = typeof c.phone === 'string' ? c.phone.trim() : '';
+  return { name, role: typeof c.role === 'string' && /^[a-z]{1,20}$/.test(c.role) ? c.role : '', phone: /^[0-9 ().+-]{1,32}$/.test(shown) ? shown : href.slice(4), href, projectName: flat(c.projectName, 80) };
 }
 
 /**
@@ -839,6 +854,12 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
     if (!photo && isObject(actionScope)) {
       const proposal = proposeLocally(question, actionScope, lang, now()); // an explicit command becomes a proposal at once: no key, no network, nothing applied
       if (proposal) return proposal;
+    }
+    if (!photo && matchIntent(intentText(question))?.intent === 'call') {
+      // "llama a…": the contacts are searched on the device (the directory + the jobs); no key, no network, and no phone ever reaches Gemini
+      const listed = arr(scope?.projects).length ? scope.projects : arr(actionScope?.projects);
+      const called = tryLocalCopilotAnswer(question, { ...(isObject(actionScope) ? actionScope : {}), ...(isObject(scope) ? scope : {}), projects: listed, activeProjectId: actionScope?.activeProjectId, lang, now: now() });
+      if (called?.handled) return called.callTarget || called.callCandidates ? { text: called.text, source: 'local', ...(called.callTarget ? { callTarget: called.callTarget } : {}), ...(called.callCandidates ? { callCandidates: called.callCandidates } : {}) } : called.text;
     }
     if (!photo && isObject(scope)) {
       // the direct metrics of the open job are answered right here: no key, no network
