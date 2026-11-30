@@ -77,7 +77,7 @@ const ACTION_PROTOCOL = [
 export const CONSTRUCTION_GUARDRAIL = `${CONSTRUCTION_SCOPE}\n${ACTION_PROTOCOL}`;
 
 /** Voice mode (the answer will be LISTENED to): the maths stay silent and the answer is a verdict in two short sentences. Only travels when the voice is on. */
-const VOICE_MODE_LINE = 'Modo voz: haz los cálculos y comparaciones en silencio y responde en máximo 2 frases cortas, naturales para escuchar: veredicto directo primero, sin listas largas ni varias cifras; ofrece detalle solo si el usuario lo pide.';
+const VOICE_MODE_LINE = 'Modo voz: haz los cálculos y comparaciones en silencio y responde en máximo 2 frases cortas, como hablaría un colega de confianza: veredicto directo primero, porcentajes en vez de fracciones como 100/100, sin siglas ni símbolos técnicos (m², barras /), sin listas largas ni varias cifras; ofrece detalle solo si el usuario lo pide.';
 /** `voiceMode` may be a boolean or a function read at that moment (a function that throws is "off"). Only `true` turns it on. */
 const voiceOn = (voiceMode) => {
   try {
@@ -226,7 +226,7 @@ const LOCAL_TEXT = {
     top: 'Mayor gasto: {what}', noTop: 'Mayor gasto: aún no hay gastos registrados',
     spent: 'Gastado: {spent}{pct}', pct: ' ({n} % del presupuesto)',
     budget: 'Presupuesto: {budget} · Disponible: {left}', over: 'Presupuesto: {budget} · Excedido en {over}', noBudget: 'Presupuesto: falta registrar las medidas en CUBRAX para calcularlo',
-    health: 'Salud: {score}/100 ({status}){factors}',
+    health: 'Salud de la obra: {score} % ({status}){factors}',
     status: { healthy: 'Saludable', watch: 'Atención', critical: 'Crítica' },
     factors: { overrun: 'presupuesto agotado', fast_burn: 'gasto por delante del plazo', negative_cash: 'caja negativa', overdue: 'plazo vencido', alerts: 'alertas abiertas' },
     paceFull: 'Ritmo: {daily}/día · presupuesto para ~{days} d', paceDaily: 'Ritmo: {daily}/día', paceOver: 'Ritmo: presupuesto agotado', paceNone: 'Ritmo: sin datos suficientes (faltan fechas o gasto)',
@@ -235,7 +235,7 @@ const LOCAL_TEXT = {
     top: 'Biggest expense: {what}', noTop: 'Biggest expense: no expenses recorded yet',
     spent: 'Spent: {spent}{pct}', pct: ' ({n} % of the budget)',
     budget: 'Budget: {budget} · Available: {left}', over: 'Budget: {budget} · Exceeded by {over}', noBudget: 'Budget: record the measures in CUBRAX to calculate it',
-    health: 'Health: {score}/100 ({status}){factors}',
+    health: 'Project health: {score} % ({status}){factors}',
     status: { healthy: 'Healthy', watch: 'Watch', critical: 'Critical' },
     factors: { overrun: 'budget used up', fast_burn: 'spending ahead of schedule', negative_cash: 'negative cash', overdue: 'past due date', alerts: 'open alerts' },
     paceFull: 'Pace: {daily}/day · budget lasts ~{days} d', paceDaily: 'Pace: {daily}/day', paceOver: 'Pace: budget used up', paceNone: 'Pace: not enough data (dates or spending missing)',
@@ -244,16 +244,16 @@ const LOCAL_TEXT = {
     top: 'Maggiore spesa: {what}', noTop: 'Maggiore spesa: ancora nessuna spesa registrata',
     spent: 'Speso: {spent}{pct}', pct: ' ({n} % del budget)',
     budget: 'Budget: {budget} · Disponibile: {left}', over: 'Budget: {budget} · Superato di {over}', noBudget: 'Budget: registra le misure in CUBRAX per calcolarlo',
-    health: 'Salute: {score}/100 ({status}){factors}',
+    health: 'Salute del cantiere: {score} % ({status}){factors}',
     status: { healthy: 'In regola', watch: 'Attenzione', critical: 'Critico' },
     factors: { overrun: 'budget esaurito', fast_burn: 'spesa in anticipo sul tempo', negative_cash: 'cassa negativa', overdue: 'scadenza superata', alerts: 'avvisi aperti' },
     paceFull: 'Ritmo: {daily}/giorno · budget per ~{days} gg', paceDaily: 'Ritmo: {daily}/giorno', paceOver: 'Ritmo: budget esaurito', paceNone: 'Ritmo: dati insufficienti (mancano date o spese)',
   },
 };
 const COMPARE_TEXT = {
-  es: { best: '{a} es la obra con mejor salud: {score}/100{why}.', worst: '{a} es la más urgente: {score}/100{why}.', spent: ', con {pct} % del presupuesto gastado', next: ', por delante de {b}', behind: ', por debajo de {b}', tie: 'Hay empate: {a} y {b} tienen la misma salud ({score}/100).', one: 'Solo hay una obra abierta: {a}, con salud {score}/100.' },
-  en: { best: '{a} is the healthiest project: {score}/100{why}.', worst: '{a} is the most urgent: {score}/100{why}.', spent: ', with {pct} % of the budget spent', next: ', ahead of {b}', behind: ', behind {b}', tie: "It's a tie: {a} and {b} have the same health ({score}/100).", one: 'There is only one open project: {a}, health {score}/100.' },
-  it: { best: '{a} è il cantiere in migliore salute: {score}/100{why}.', worst: '{a} è il più urgente: {score}/100{why}.', spent: ', con il {pct} % del budget speso', next: ', davanti a {b}', behind: ', dietro a {b}', tie: 'Pareggio: {a} e {b} hanno la stessa salute ({score}/100).', one: "C'è un solo cantiere aperto: {a}, salute {score}/100." },
+  es: { best: '{a} es la obra con mejor salud, al {score} %{why}.', worst: '{a} es la obra más urgente, con la salud al {score} %{why}.', spent: ', con el {pct} % del presupuesto gastado', noSpend: ', todavía sin gastos registrados', next: ', por delante de {b}', behind: ', por debajo de {b}', tie: 'Hay empate: {a} y {b} tienen la misma salud, al {score} %.', one: 'Solo hay una obra abierta: {a}, con la salud al {score} %.' },
+  en: { best: '{a} is the healthiest project, at {score} % health{why}.', worst: '{a} is the most urgent project, with health at {score} %{why}.', spent: ', with {pct} % of the budget spent', noSpend: ', with no expenses recorded yet', next: ', ahead of {b}', behind: ', behind {b}', tie: "It's a tie: {a} and {b} have the same health, at {score} %.", one: 'There is only one open project: {a}, with health at {score} %.' },
+  it: { best: '{a} è il cantiere in migliore salute, al {score} %{why}.', worst: '{a} è il cantiere più urgente, con la salute al {score} %{why}.', spent: ', con il {pct} % del budget speso', noSpend: ', ancora senza spese registrate', next: ', davanti a {b}', behind: ', dietro a {b}', tie: 'Pareggio: {a} e {b} hanno la stessa salute, al {score} %.', one: "C'è un solo cantiere aperto: {a}, con la salute al {score} %." },
 };
 
 /**
@@ -275,7 +275,11 @@ function compareHealth(text, { project, projects, budget, when, lang }) {
   if (!next) return { handled: true, source: 'local', text: fill(w.one, { a: nameOf(top), score }) };
   if (next.health.score === score) return { handled: true, source: 'local', text: fill(w.tie, { a: nameOf(top), b: nameOf(next), score }) };
   const pct = top.health.burn.spentPct;
-  const why = pct !== null && pct !== undefined ? fill(w.spent, { pct: Number(pct.toFixed(1)) }) : fill(worst ? w.behind : w.next, { b: nameOf(next) });
+  const spentNothing = pct === 0 || (pct == null && expensesTotal(arr(top.project.expenses).filter(isObject)) === 0); // no budget to compare with: no expenses is what counts
+  let why;
+  if (spentNothing) why = w.noSpend; // "with 0 % of the budget spent" is not how anyone talks
+  else if (pct != null) why = fill(w.spent, { pct: Number(pct.toFixed(1)) });
+  else why = fill(worst ? w.behind : w.next, { b: nameOf(next) });
   return { handled: true, source: 'local', text: fill(worst ? w.worst : w.best, { a: nameOf(top), score, why }) };
 }
 

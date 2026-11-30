@@ -20,7 +20,7 @@ describe('cleanTextForSpeech', () => {
   it('removes markdown, tags and loose symbols; keeps the words, numbers and punctuation', () => {
     expect(cleanTextForSpeech('**Gastado:** $3.000 (30 %)')).toBe('Gastado: $3.000 (30 %)');
     expect(cleanTextForSpeech('# Título\n* uno\n* dos')).toBe('Título. uno. dos');
-    expect(cleanTextForSpeech('Usa `m3` de _hormigón_')).toBe('Usa m3 de hormigón');
+    expect(cleanTextForSpeech('Usa `kg` de _hormigón_')).toBe('Usa kg de hormigón'); // (11D: `m3` is now a unit spoken in words, see the phonetic block)
     expect(cleanTextForSpeech('Mira [el plano](https://x.cl/a?b=1) ahora')).toBe('Mira el plano ahora');
     expect(cleanTextForSpeech('a ~ b | c ^ d = e')).toBe('a b c d e');
   });
@@ -30,10 +30,94 @@ describe('cleanTextForSpeech', () => {
     expect(cleanTextForSpeech('Listo ✅ 👷🏽‍♂️ obra 🚧 terminada')).toBe('Listo obra terminada');
   });
   it('line breaks become pauses, without doubling the punctuation', () => {
-    expect(cleanTextForSpeech('Gastado: $3.000\nPresupuesto: $10.000.\nSalud: 80/100')).toBe('Gastado: $3.000. Presupuesto: $10.000. Salud: 80/100');
+    expect(cleanTextForSpeech('Gastado: $3.000\nPresupuesto: $10.000.\nSalud: 80 %')).toBe('Gastado: $3.000. Presupuesto: $10.000. Salud: 80 %');
   });
   it('junk is silence, not a crash', () => {
     for (const bad of [null, undefined, 5, {}, [], NaN, '', '   ', '***', '###\n``']) expect(cleanTextForSpeech(bad), String(bad)).toBe('');
+  });
+});
+
+describe('cleanTextForSpeech: phonetic safety net by language (no robotic readings)', () => {
+  it('the criterion of the lot, in es / it / en', () => {
+    expect(cleanTextForSpeech('Salud 100/100 en 20 m² por 50000 CLP', 'es')).toBe('Salud 100% en 20 metros cuadrados por 50000 pesos');
+    expect(cleanTextForSpeech('Salute 100/100 in 20 m² per 50000 CLP', 'it')).toBe('Salute 100% in 20 metri quadri per 50000 pesos');
+    expect(cleanTextForSpeech('Health 100/100 in 20 m² for 50000 CLP', 'en')).toBe('Health 100% in 20 square meters for 50000 pesos');
+  });
+  it('without a language it is Spanish (backwards compatible); junk languages never throw', () => {
+    expect(cleanTextForSpeech('Salud 80/100 en 5 m2')).toBe('Salud 80% en 5 metros cuadrados');
+    for (const lang of [undefined, null, 5, {}, 'xx']) expect(() => cleanTextForSpeech('80/100 y 5 m²', lang), String(lang)).not.toThrow();
+    expect(cleanTextForSpeech('80/100', 'xx')).toBe('80%'); // the fraction is language-neutral; words are only added for es / it / en
+    expect(cleanTextForSpeech('5 m²', 'fr')).toBe('5 m²'); // no Spanish words in a French voice
+  });
+  it('fractions over 100: 1 to 3 digits, with or without spaces, before a full stop; dates, paths and other fractions are untouched', () => {
+    expect(cleanTextForSpeech('Salud: 7/100. Listo', 'es')).toBe('Salud: 7%. Listo');
+    expect(cleanTextForSpeech('Quedó en 45 / 100 hoy', 'es')).toBe('Quedó en 45% hoy');
+    expect(cleanTextForSpeech('12/05/2026', 'es')).toBe('12/05/2026');
+    expect(cleanTextForSpeech('Entrega 10/100/2026', 'es')).toBe('Entrega 10/100/2026');
+    expect(cleanTextForSpeech('Ver /img/3/100/foto.png ahora', 'es')).toBe('Ver /img/3/100/foto.png ahora');
+    expect(cleanTextForSpeech('versión 2.5/100.1 y 3/1000', 'es')).toBe('versión 2.5/100.1 y 3/1000');
+    expect(cleanTextForSpeech('1/2 de saco y 3/4 de pulgada', 'es')).toBe('1/2 de saco y 3/4 de pulgada');
+  });
+  it('m² / m2 and m³ / m3 (glued to the number or not), in every language', () => {
+    expect(cleanTextForSpeech('20m² y 3 m³ de hormigón', 'es')).toBe('20 metros cuadrados y 3 metros cúbicos de hormigón');
+    expect(cleanTextForSpeech('Losa de 20 m2 con 3 m3', 'it')).toBe('Losa de 20 metri quadri con 3 metri cubi');
+    expect(cleanTextForSpeech('Slab of 20 m2 with 3 m3', 'en')).toBe('Slab of 20 square meters with 3 cubic meters');
+    expect(cleanTextForSpeech('el m² cuesta', 'es')).toBe('el metros cuadrados cuesta');
+    expect(cleanTextForSpeech('item2 y team3 y m22', 'es')).toBe('item2 y team3 y m22'); // not inside other words
+  });
+  it('CLP and EUR (words only, whole words)', () => {
+    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'es')).toBe('50000 pesos y 30 euros');
+    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'en')).toBe('50000 pesos y 30 euros');
+    expect(cleanTextForSpeech('50000 CLP e 30 EUR', 'it')).toBe('50000 pesos e 30 euro');
+    expect(cleanTextForSpeech('la CLPX y EURO', 'es')).toBe('la CLPX y EURO');
+  });
+  it('>=, <=, ≈ and ~ before a number are spoken naturally (they used to be dropped or read as symbols)', () => {
+    expect(cleanTextForSpeech('Necesitas >= 5 sacos, <= 8 días, ≈ 20 m², ~ 30 kg', 'es')).toBe('Necesitas al menos 5 sacos, como máximo 8 días, aproximadamente 20 metros cuadrados, aproximadamente 30 kg');
+    expect(cleanTextForSpeech('Servono >=5 sacchi e ~30 kg, <=8 giorni', 'it')).toBe('Servono almeno 5 sacchi e circa 30 kg, al massimo 8 giorni');
+    expect(cleanTextForSpeech('You need >= 5 bags, <= 8 days, ≈ 30 kg', 'en')).toBe('You need at least 5 bags, at most 8 days, approximately 30 kg');
+    expect(cleanTextForSpeech('≥ 5 y ≤ 6', 'es')).toBe('al menos 5 y como máximo 6');
+    expect(cleanTextForSpeech('a ~ b y c >= d', 'es')).toBe('a b y c d'); // not before a number: the old cleaning
+  });
+  it('it all happens in one place: the markdown / tag cleaning still works around it', () => {
+    expect(cleanTextForSpeech('**Salud** 100/100\n- 20 m² <CUBRAX_X>{"a":1}</CUBRAX_X> ✅', 'es')).toBe('Salud 100%. 20 metros cuadrados');
+  });
+});
+
+describe('speakCopilotText hands the effective language to the phonetic cleaning', () => {
+  let spoken;
+  beforeEach(() => {
+    spoken = [];
+    window.speechSynthesis = { speak: vi.fn((u) => spoken.push(u.text)), cancel: vi.fn(), getVoices: vi.fn(() => []) };
+    window.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text;
+      }
+    };
+  });
+  afterEach(() => {
+    delete window.speechSynthesis;
+    delete window.SpeechSynthesisUtterance;
+  });
+  it('the language when the accent is auto (or missing); the accent\'s language when one is chosen', () => {
+    speakCopilotText('Salud 100/100 en 20 m²', { lang: 'es' });
+    speakCopilotText('Salute 100/100 in 20 m²', { lang: 'it', accent: 'auto' });
+    speakCopilotText('Health 100/100 in 20 m²', { lang: 'en', accent: 'auto' });
+    speakCopilotText('Salud 100/100 en 20 m²', { lang: 'es', accent: 'es-CL' });
+    speakCopilotText('Health 20 m²', { lang: 'es', accent: 'en-US' }); // the accent beats the panel's language
+    speakCopilotText('Salute 20 m²', { lang: 'en', accent: 'it-IT' });
+    expect(spoken).toEqual([
+      'Salud 100% en 20 metros cuadrados',
+      'Salute 100% in 20 metri quadri',
+      'Health 100% in 20 square meters',
+      'Salud 100% en 20 metros cuadrados',
+      'Health 20 square meters',
+      'Salute 20 metri quadri',
+    ]);
+  });
+  it('an unknown language or accent falls back safely', () => {
+    speakCopilotText('Hola 80/100', { lang: 'xx', accent: 'zz-ZZ' });
+    speakCopilotText('Hola 80/100');
+    expect(spoken).toEqual(['Hola 80%', 'Hola 80%']);
   });
 });
 

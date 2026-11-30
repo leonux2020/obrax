@@ -24,6 +24,7 @@ const GAMA = mk('Casa Gama', { startDate: '2026-09-01', endDate: '2026-10-01', e
 const ALFA2 = mk('Casa Alfa Dos');
 const score = (p) => computeProjectHealth(p, { now: NOW }).score;
 const ask = (q, o = {}) => tryLocalCopilotAnswer(q, { project: null, projects: [ALFA, BETA, GAMA], now: NOW, lang: 'es', ...o });
+const VOICE_LINE_OF = (text) => text.split('\n').find((l) => /^Modo voz:/.test(l)) ?? '';
 const read = (rel) => readFileSync(resolve(process.cwd(), rel), 'utf8');
 
 describe('the fixtures really differ in health (the engine is the judge, not this test)', () => {
@@ -48,8 +49,9 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
     const text = oneSentence(ask('¿Cuál es el proyecto con mejor salud?'));
     expect(text.startsWith('Casa Alfa ')).toBe(true);
     expect(text).toMatch(/mejor salud/);
-    expect(text).toContain(`${score(ALFA)}/100`);
-    expect(text).toContain('Casa Beta'); // "ahead of the next one"
+    expect(text).toContain(`al ${score(ALFA)} %`);
+    expect(text).toMatch(/todavía sin gastos registrados/); // no spending yet: said like a person, never "con 0 % del presupuesto gastado"
+    expect(text).not.toMatch(/0 %.*presupuesto|\/100/);
     expect(text).not.toContain('Casa Gama'); // never the whole table
     expect(oneSentence(ask('cuál obra está más saludable')).startsWith('Casa Alfa ')).toBe(true);
   });
@@ -59,14 +61,15 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
       const text = oneSentence(ask(q));
       expect(text.startsWith('Casa Gama '), q).toBe(true);
       expect(text).toMatch(/urgente/);
-      expect(text).toContain(`${score(GAMA)}/100`);
+      expect(text).toContain(`al ${score(GAMA)} %`);
     }
   });
 
   it('the percentage spent is the reason when the project has a budget', () => {
-    const out = ask('¿Cuál es el proyecto con mejor salud?', { project: ALFA, budget: 10000 });
+    const out = ask('¿Cuál es el proyecto con mejor salud?', { project: BETA, projects: [BETA, GAMA], budget: 10000 });
     expect(out.handled).toBe(true);
-    expect(out.text).toMatch(/\d+(,\d)? % del presupuesto/);
+    expect(out.text).toMatch(/Casa Beta .* con el 50 % del presupuesto gastado\./);
+    expect(out.text).not.toMatch(/\/100/);
   });
 
   it('answers in the language of the question: es / it / en', () => {
@@ -77,6 +80,8 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
     const en = oneSentence(ask('which is the healthiest project?'));
     expect(en.startsWith('Casa Alfa ')).toBe(true);
     expect(en).toMatch(/healthiest/);
+    expect(en).toMatch(/at 100 % health, with no expenses recorded yet/);
+    expect(it).toMatch(/al 100 %, ancora senza spese registrate/);
     const worst = oneSentence(ask('worst health project'));
     expect(worst.startsWith('Casa Gama ')).toBe(true);
     expect(worst).toMatch(/most urgent/);
@@ -88,7 +93,7 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
     expect(text).toMatch(/empate/i);
     expect(text).toContain('Casa Alfa');
     expect(text).toContain('Casa Alfa Dos');
-    expect(text).toContain(`${score(ALFA)}/100`);
+    expect(text).toContain(`al ${score(ALFA)} %`);
     expect(oneSentence(ask('which is the healthiest project?', { projects: [ALFA, ALFA2], lang: 'en' }))).toMatch(/tie/i);
     expect(oneSentence(ask('qual è il cantiere con la migliore salute?', { projects: [ALFA, ALFA2] }))).toMatch(/Pareggio/);
   });
@@ -114,7 +119,7 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
     expect(ask('¿Cuánto me queda?', { project: ALFA }).handled).toBe(false);
     expect(ask('¿Cuánto me queda?').handled).toBe(false);
     const single = ask('¿cómo está la salud de la obra?', { project: BETA, projects: [ALFA, BETA, GAMA] });
-    expect(single.text).toMatch(/^Salud: \d+\/100/); // the open job's own health, as before
+    expect(single.text).toMatch(/^Salud de la obra: \d+ % \(/); // the open job's own health, as a percentage (never "80/100")
     expect(ask('¿cuánto llevo gastado?', { project: BETA, projects: [ALFA, BETA, GAMA] }).text).toMatch(/Gastado/);
   });
 
@@ -135,6 +140,43 @@ describe('tryLocalCopilotAnswer: which project is healthiest / most urgent (one 
   });
 });
 
+describe('humane wording: no "X/100" anywhere, spending zero said like a person', () => {
+  const NO_FRACTION = /\d\s*\/\s*100/;
+  const questions = {
+    best: ['¿Cuál es el proyecto con mejor salud?', 'qual è il cantiere con la migliore salute?', 'which is the healthiest project?'],
+    worst: ['peor salud', 'quale cantiere è il più urgente?', 'worst health project'],
+    own: ['¿cómo está la salud de la obra?', 'come sta la salute del cantiere?', 'how is the project health?'],
+  };
+  it('comparison and own health, in es / it / en, never contain a fraction over 100 (an engine score is a percentage)', () => {
+    for (const group of Object.values(questions)) {
+      for (const q of group) {
+        const out = ask(q, { project: BETA, projects: [ALFA, BETA, GAMA] });
+        expect(out.handled, q).toBe(true);
+        expect(out.text, q).not.toMatch(NO_FRACTION);
+        expect(out.text, q).toMatch(/\d+ %/);
+      }
+    }
+  });
+  it('the own health is about the job (obra / cantiere / project), in each language', () => {
+    expect(ask('¿cómo está la salud de la obra?', { project: BETA }).text).toMatch(/^Salud de la obra: \d+ % \(/);
+    expect(ask('come sta la salute del cantiere?', { project: BETA }).text).toMatch(/^Salute del cantiere: \d+ % \(/);
+    expect(ask('how is the project health?', { project: BETA }).text).toMatch(/^Project health: \d+ % \(/);
+  });
+  it('zero spending: "todavía sin gastos registrados" / "ancora senza spese registrate" / "with no expenses recorded yet" (with or without a budget)', () => {
+    expect(ask('mejor salud', { projects: [ALFA, BETA] }).text).toMatch(/, todavía sin gastos registrados\./);
+    expect(ask('migliore salute', { projects: [ALFA, BETA] }).text).toMatch(/, ancora senza spese registrate\./);
+    expect(ask('healthiest project', { projects: [ALFA, BETA] }).text).toMatch(/, with no expenses recorded yet\./);
+    const withBudget = ask('mejor salud', { project: ALFA, projects: [ALFA, BETA], budget: 10000 }); // 0 % spent of a real budget
+    expect(withBudget.text).toMatch(/todavía sin gastos registrados/);
+    expect(withBudget.text).not.toMatch(/\b0 %/);
+    expect(ask('peor salud', { projects: [ALFA, ALFA2] }).text).not.toMatch(/sin gastos/); // a tie says nothing about spending
+  });
+  it('a job that did spend keeps the percentage reason; one without a budget says how it stands against the next', () => {
+    expect(ask('peor salud', { projects: [ALFA, BETA, GAMA] }).text).toMatch(/por debajo de Casa Beta/);
+    expect(ask('which is the healthiest project?', { projects: [BETA, GAMA] }).text).toMatch(/ahead of Casa Gama/);
+  });
+});
+
 describe('voiceMode: a short answer to be listened to (only in the request, only when it is on)', () => {
   const MARK = /m[aá]ximo 2 frases cortas/;
   beforeEach(() => seedKey());
@@ -147,6 +189,11 @@ describe('voiceMode: a short answer to be listened to (only in the request, only
     expect(on).toMatch(/veredicto directo primero/);
     expect(on).toMatch(/sin listas/);
     expect(on).toMatch(/detalle solo si/);
+    expect(on).toMatch(/colega de confianza/); // spoken, natural language
+    expect(on).toMatch(/porcentajes en vez de fracciones/);
+    expect(on).toMatch(/sin siglas ni símbolos técnicos/);
+    expect(on).toContain('m²');
+    expect(VOICE_LINE_OF(on).split('\n')).toHaveLength(1); // still ONE compact line
     expect(on).toContain(CONSTRUCTION_GUARDRAIL); // the rest of the prompt is still there
     const base = buildCopilotSystemPrompt('<CUBRAX_DATA>{}</CUBRAX_DATA>', 'hola');
     for (const off of [undefined, false, () => false, () => { throw new Error('boom'); }, 'yes', 1]) {

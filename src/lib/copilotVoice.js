@@ -13,13 +13,39 @@ const own = (obj, key) => typeof key === 'string' && Object.prototype.hasOwnProp
 const isAccent = (a) => ACCENTS.includes(a) && a !== 'auto';
 const win = () => (typeof window === 'undefined' ? null : window);
 
+// Spoken words for the symbols a voice reads badly ("m²" -> "eme dos"), only for the languages that have them; any other language keeps its symbols.
+const SPOKEN = {
+  es: { m2: 'metros cuadrados', m3: 'metros cúbicos', clp: 'pesos', eur: 'euros', ge: 'al menos', le: 'como máximo', about: 'aproximadamente' },
+  it: { m2: 'metri quadri', m3: 'metri cubi', clp: 'pesos', eur: 'euro', ge: 'almeno', le: 'al massimo', about: 'circa' },
+  en: { m2: 'square meters', m3: 'cubic meters', clp: 'pesos', eur: 'euros', ge: 'at least', le: 'at most', about: 'approximately' },
+};
+
+/** The phonetic safety net (before the symbol cleaning, which would eat ">=", "<=" and "~"): "80/100" -> "80%" for every language; units, currencies and relations in words for es / it / en. */
+function humanizeForSpeech(text, lang) {
+  const fractionOver100 = /(^|[^\w/.-])(\d{1,3})\s*\/\s*100(?![\w/]|\.\d)/g; // not a date (10/100/2026), a path, a version (2.5/100.1) or 3/1000
+  const out = text.replace(fractionOver100, '$1$2%');
+  const w = typeof lang === 'string' && own(SPOKEN, lang) ? SPOKEN[lang] : null;
+  if (!w) return out;
+  return out
+    .replace(/(>=|≥)\s*(?=\d)/g, `${w.ge} `)
+    .replace(/(<=|≤)\s*(?=\d)/g, `${w.le} `)
+    .replace(/(≈|~)\s*(?=\d)/g, `${w.about} `)
+    .replace(/(\d)\s*m(?:²|2\b)/g, `$1 ${w.m2}`)
+    .replace(/(\d)\s*m(?:³|3\b)/g, `$1 ${w.m3}`)
+    .replace(/(^|[^\w])m(?:²|2\b)/g, `$1${w.m2}`)
+    .replace(/(^|[^\w])m(?:³|3\b)/g, `$1${w.m3}`)
+    .replace(/\bCLP\b/g, w.clp)
+    .replace(/\bEUR\b/g, w.eur);
+}
+
 /**
  * Text of an answer -> text for the speaker: no markdown (`**`, `*`, `#`, backticks, `_`, links keep their words), no <CUBRAX_...> tags (a whole pair with its data
  * goes away), no emojis or loose symbols; every line break becomes a pause (a full stop unless the line already ends in punctuation). Anything but a string is ''.
+ * `lang` (es by default) picks the words for "m²", "CLP", ">=", ...; "100/100" is always said as "100%".
  */
-export function cleanTextForSpeech(text) {
+export function cleanTextForSpeech(text, lang = 'es') {
   if (typeof text !== 'string') return '';
-  const lines = text
+  const lines = humanizeForSpeech(text, lang)
     .replace(/<(CUBRAX_[A-Z_]*)>[\s\S]*?<\/\1>/g, ' ')
     .replace(/<\/?CUBRAX_[A-Z_]*>/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -92,7 +118,7 @@ export function speakCopilotText(text, { lang, accent } = {}) {
     const w = win();
     const synth = w?.speechSynthesis;
     const Utterance = w?.SpeechSynthesisUtterance;
-    const clean = cleanTextForSpeech(text);
+    const clean = cleanTextForSpeech(text, isAccent(accent) ? accent.slice(0, 2).toLowerCase() : lang); // the language it will be heard in
     if (!synth || typeof synth.speak !== 'function' || typeof Utterance !== 'function' || !clean) return false;
     synth.cancel?.();
     const utterance = new Utterance(clean);

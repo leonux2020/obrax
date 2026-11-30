@@ -54,7 +54,7 @@ describe('tryLocalCopilotAnswer: direct metrics of the open job, answered on the
     for (const q of ['¿Cómo está la salud de esta obra?', 'estado de la obra', 'urgencia del proyecto']) {
       const r = ask(q);
       expect(r).toMatchObject({ handled: true, source: 'local' });
-      expect(lines(r)[0]).toContain(`${health.score}/100`);
+      expect(lines(r)[0]).toContain(`${health.score} %`); // (11D: a percentage, never "80/100")
       expect(lines(r).length).toBeGreaterThanOrEqual(3);
       expect(lines(r).length).toBeLessThanOrEqual(4);
     }
@@ -78,7 +78,7 @@ describe('tryLocalCopilotAnswer: direct metrics of the open job, answered on the
     expect(r.handled).toBe(true);
     expect(lines(r)).toHaveLength(4);
     expect(lines(r)[0]).toMatch(/3\.000/);
-    expect(lines(r)[1]).toMatch(/\/100/);
+    expect(lines(r)[1]).toMatch(/\d+ %/);
   });
 
   it('without a valid budget the answer says what is missing instead of inventing a figure', () => {
@@ -237,7 +237,7 @@ describe('createGeminiCopilot: the shortcut and the guarded request', () => {
   it('a direct metric is answered locally: no request, and no key is needed either', async () => {
     const { calls, ask } = agent();
     expect(await ask('¿Cuánto llevo gastado?', { lang: 'es' })).toMatch(/3\.000/);
-    expect(await ask('¿Cómo está la salud de esta obra?', { lang: 'es' })).toMatch(/\/100/);
+    expect(await ask('¿Cómo está la salud de esta obra?', { lang: 'es' })).toMatch(/Salud de la obra: \d+ %/);
     seedKey(null);
     expect(await ask('¿Cuánto presupuesto queda?', { lang: 'es' })).toMatch(/7\.000/);
     expect(calls).toHaveLength(0);
