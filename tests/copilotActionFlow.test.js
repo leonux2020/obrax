@@ -135,7 +135,7 @@ describe('copilot.js: proposals (never applied by the agent)', () => {
   it('Gemini: a reply that is ONLY a valid block still gets a short sentence', async () => {
     seedKey();
     const fetchImpl = geminiFetch(() => geminiReply(BLOCK({ type: 'add_reminder', text: 'Llamar al maestro' })));
-    const out = await agent({ fetchImpl })('avísame de llamar al maestro', { lang: 'es' });
+    const out = await agent({ fetchImpl })('avísame cuando llegue el cemento al maestro', { lang: 'es' }); // an event, not a date: not a local command (12A), so it goes to Gemini
     expect(out.proposedAction).toEqual({ type: 'add_reminder', text: 'Llamar al maestro' });
     expect(out.text).toMatch(/Propuesta/);
   });

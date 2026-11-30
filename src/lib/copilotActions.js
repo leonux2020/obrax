@@ -149,9 +149,15 @@ const EXPENSE_RE = re(`${LEAD}(?:agrega|agregar|a[ñn]ade|registra|registrar|ano
 const CURRENCY = 'pesos?|clp|usd|eur|euros?|d[oó]lares?|dollars?|soles|mxn|ars|brl|pen|cop|uyu';
 const AMOUNT_RE = re(`^\\s*(?:(?:de|di|of|por|for|con)\\s+)?[$€£]?\\s*(\\d[\\d.,]*)(?:\\s*(?:${CURRENCY}))?(?=\\s|$)\\s*(.*)$`);
 const CONNECTOR_RE = /^(?:en|de|di|per|para|for|on|in|por|[:,])\s+/i;
-const SEPARATOR_SRC = '\\s(?:en|de|del|di|in|on|at|para|per|for|of)\\s+';
+const SEPARATOR_SRC = '\\s(?:en|de|del|di|a|in|on|at|para|per|for|of)\\s+';
 
-const REMINDER_ASK_RE = re(`${LEAD}(?:recu[eé]rdame|rec[uú]erdame|ricordami|remind\\s+me)\\b(.*)$`);
+// colloquial leads ("avísame…", "no me dejes olvidar…", "apunta pendiente…", "ricordami…", "don't let me forget…"): the rest is the reminder
+const REMINDER_ASK_RE = re(`${LEAD}(?:recu[eé]rdame|rec[uú]erdame|av[ií]same|(?:ap[uú]ntame|an[oó]tame|apunta|anota|agrega|a[ñn]ade)\\s+(?:(?:un|una)\\s+)?(?:pendiente|tarea)|no\\s+me\\s+dejes\\s+olvidar(?:me)?|ricordami|avvisami|avvertimi|non\\s+farmi\\s+dimenticare|remind\\s+me|(?:don['’]?t|do\\s+not)\\s+let\\s+me\\s+forget)\\b(.*)$`);
+// "tengo que… / I have to…": an obligation said aloud is a reminder too (but "tengo que saber cuánto gasté" is a question, not a task)
+const REMINDER_MUST_RE = re(`${LEAD}(?:tengo\\s+que|i\\s+have\\s+to|i\\s+need\\s+to)\\b(.*)$`);
+const REMINDER_INFO_RE = /^\s*(?:saber|conocer|entender|averiguar|know|understand|find\s+out|figure\s+out)\b/i;
+// "avísame cuando llegue el cemento": an event, not a date; a reminder without a day would lie, so it is never proposed
+const REMINDER_COND_RE = /^\s*(?:cuando|en\s+cuanto|apenas|si|quando|appena|se|when|once|if|as\s+soon\s+as)\s/i;
 const REMINDER_ADD_RE = re(`${LEAD}(?:agrega|agregar|a[ñn]ade|crea|registra|anota|pon|aggiungi|add|create|set)\\s+(?:(?:${ART})\\s+){0,3}(?:recordatorio|promemoria|reminder)\\b(.*)$`);
 const REMINDER_COLON_RE = re(`${LEAD}(?:recordatorio|promemoria|reminder)\\s*[:,-]\\s*(.*)$`);
 const REMINDER_LEAD_RE = /^\s*(?:de\s+|di\s+|to\s+|que\s+|[:,-]\s*)/i;
@@ -244,7 +250,8 @@ function reminderTarget(body, ctx, strict) {
 }
 
 function parseReminder(s, ctx) {
-  const ask = s.match(REMINDER_ASK_RE);
+  const must = s.match(REMINDER_MUST_RE);
+  const ask = s.match(REMINDER_ASK_RE) || must;
   const add = ask ? null : s.match(REMINDER_ADD_RE) || s.match(REMINDER_COLON_RE);
   const body = ask ? ask[1] : add ? add[1] : null;
   if (body === null) return null;
@@ -252,7 +259,19 @@ function parseReminder(s, ctx) {
   if (to?.abort) return null;
   const parts = splitReminder(to ? to.text : body.replace(REMINDER_LEAD_RE, ''), ctx.now);
   if (!parts || !parts.text) return null;
-  return { type: 'add_reminder', projectId: to ? to.project.id : null, text: parts.text, ...optional('dueDate', parts.dueDate) };
+  if (!ask) return { type: 'add_reminder', projectId: to ? to.project.id : null, text: parts.text, ...optional('dueDate', parts.dueDate) };
+  let text = parts.text.replace(REMINDER_LEAD_RE, '').trim(); // "avvisami domani di chiamare…": the date led, so the "di" is only now at the front
+  if (!text || REMINDER_COND_RE.test(text) || (must && REMINDER_INFO_RE.test(text))) return null;
+  let project = to ? to.project : null;
+  if (!project) {
+    const found = trailingProject(text, ctx); // "… en Casa Silva": an unknown or ambiguous job makes the whole command null
+    if (found?.abort) return null;
+    if (found) {
+      project = found.project;
+      text = clean(found.description, 200);
+    }
+  }
+  return text ? { type: 'add_reminder', projectId: project ? project.id : null, text, ...optional('dueDate', parts.dueDate) } : null;
 }
 
 const STOP = new Set(['de', 'del', 'la', 'el', 'al', 'di', 'il', 'lo', 'the', 'of', 'to', 'que', 'dice']);

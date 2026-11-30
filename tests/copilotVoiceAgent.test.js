@@ -233,7 +233,7 @@ describe('voiceMode: a short answer to be listened to (only in the request, only
   it('App.jsx: the voice preference feeds it, and the local scope also carries the projects without an open job', () => {
     const app = read('src/App.jsx');
     expect(app).toContain('voiceMode: () => loadVoicePrefs().voiceEnabled');
-    expect(app).toMatch(/getLocalScope: \(\) => \(copilotScope\.current\?\.active \? \{ project: copilotScope\.current\.active, projects: copilotScope\.current\.projects \} : \{ project: null, projects: copilotScope\.current\?\.projects \?\? \[\] \}\)/);
+    expect(app).toMatch(/getLocalScope: \(\) => \(copilotScope\.current\?\.active \? \{ project: copilotScope\.current\.active, projects: copilotScope\.current\.projects, reminders: copilotScope\.current\.reminders \} : \{ project: null, projects: copilotScope\.current\?\.projects \?\? \[\], reminders: copilotScope\.current\?\.reminders \?\? \[\] \}\)/);
   });
 });
 
