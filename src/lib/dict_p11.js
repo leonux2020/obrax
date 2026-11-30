@@ -32,6 +32,8 @@ export const P11 = {
     "health.pace.overrun": "Presupuesto agotado",
     "health.pace.fast": "Gasto por delante del plazo",
     "health.pace.days": "Presupuesto para ~{n} d",
+    "price.drift.up": "Sube {pct} % sobre tu histórico ({ref})",
+    "price.drift.down": "Baja {pct} % bajo tu histórico ({ref})",
   },
   en: {
     "form.advanced": "Advanced settings",
@@ -64,6 +66,8 @@ export const P11 = {
     "health.pace.overrun": "Budget used up",
     "health.pace.fast": "Spending ahead of schedule",
     "health.pace.days": "Budget lasts ~{n} d",
+    "price.drift.up": "Up {pct} % from your history ({ref})",
+    "price.drift.down": "Down {pct} % from your history ({ref})",
   },
   pt: {
     "form.advanced": "Ajustes avançados",
@@ -96,6 +100,8 @@ export const P11 = {
     "health.pace.overrun": "Orçamento esgotado",
     "health.pace.fast": "Gasto à frente do prazo",
     "health.pace.days": "Orçamento para ~{n} d",
+    "price.drift.up": "Sobe {pct} % em relação ao seu histórico ({ref})",
+    "price.drift.down": "Cai {pct} % em relação ao seu histórico ({ref})",
   },
   fr: {
     "form.advanced": "Réglages avancés",
@@ -128,6 +134,8 @@ export const P11 = {
     "health.pace.overrun": "Budget épuisé",
     "health.pace.fast": "Dépenses en avance sur le délai",
     "health.pace.days": "Budget pour ~{n} j",
+    "price.drift.up": "Hausse de {pct} % par rapport à votre historique ({ref})",
+    "price.drift.down": "Baisse de {pct} % par rapport à votre historique ({ref})",
   },
   it: {
     "form.advanced": "Impostazioni avanzate",
@@ -160,6 +168,8 @@ export const P11 = {
     "health.pace.overrun": "Budget esaurito",
     "health.pace.fast": "Spesa in anticipo sul tempo",
     "health.pace.days": "Budget per ~{n} gg",
+    "price.drift.up": "Sale del {pct} % rispetto al tuo storico ({ref})",
+    "price.drift.down": "Scende del {pct} % rispetto al tuo storico ({ref})",
   },
   de: {
     "form.advanced": "Erweiterte Einstellungen",
@@ -192,5 +202,7 @@ export const P11 = {
     "health.pace.overrun": "Budget aufgebraucht",
     "health.pace.fast": "Ausgaben vor dem Zeitplan",
     "health.pace.days": "Budget für ~{n} T",
+    "price.drift.up": "Plus {pct} % gegenüber deinem Verlauf ({ref})",
+    "price.drift.down": "Minus {pct} % gegenüber deinem Verlauf ({ref})",
   },
 };

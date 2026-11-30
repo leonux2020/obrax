@@ -1189,6 +1189,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       <ProjectWorkspace
         key={active.id}
         project={active}
+        projects={projects}
         setProject={setProject}
         setDraft={setDraft}
         photos={photos}
@@ -1209,6 +1210,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     <ProjectWorkspace
       key={draftProject.id}
       project={draftProject}
+      projects={projects}
       setProject={setDraftProjectFn}
       setDraft={setDraftQuote}
       photos={draftPhotos}

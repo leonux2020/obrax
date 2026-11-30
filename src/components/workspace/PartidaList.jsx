@@ -1,8 +1,12 @@
+import { useMemo } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
 import { MAX_PARTIDAS } from '../../lib/draft.js';
 import { partidaTitle } from '../../lib/reports.js';
 import { LEVEL_COLOR } from '../levelStyle.js';
 import { priceCaption } from '../../lib/workspaceModel.js';
+import { buildPriceMemory, detectPriceDrift } from '../../lib/priceMemory.js';
+import { projectMarket } from '../../lib/ledger.js';
+import { useIsDesktop } from '../../lib/useIsDesktop.js';
 import PartidaMachinery from './PartidaMachinery.jsx';
 import { TaskIcon } from '../TaskPicker.jsx';
 import ProjectForm from '../ProjectForm.jsx';
@@ -15,9 +19,18 @@ import Collapsible from './Collapsible.jsx';
  * answers "Precios bloqueados" while the quote is frozen). Below the materials, "Maquinaria en uso" lists the machines of that task.
  * The open partida IS the unified ProjectForm (same screen to create and to edit: `mode`); the materials, safety guide and machinery go in its "Ajustes avanzados".
  * Nothing here owns data: it reads `groups` / `result` and calls back.
+ * On a desktop only, a material whose unit price is 10 % or more away from what the contractor REALLY paid (the expenses of the `projects`, same currency only)
+ * gets one quiet line under its name; in the normal range, without history or on a phone nothing is drawn.
  */
-export default function PartidaList({ draft, groups, open, locked, onBlocked, onToggle, onUpdate, onTask, onAdd, onRemove, onPrice, showErrors, result = null, setDraft = null, projectLocation = null, mode = 'edit' }) {
+export default function PartidaList({ draft, groups, open, locked, onBlocked, onToggle, onUpdate, onTask, onAdd, onRemove, onPrice, showErrors, result = null, setDraft = null, projectLocation = null, mode = 'edit', projects = [] }) {
   const { t, money, num, unit } = useI18n();
+  const desktop = useIsDesktop();
+  const currency = projectMarket({ draft }).currency; // '' = unknown market: no hint (prices of different currencies are never mixed)
+  const memory = useMemo(() => (desktop && currency ? buildPriceMemory(projects, { currency }) : null), [desktop, currency, projects]);
+  const drift = (r) => {
+    const d = memory ? detectPriceDrift(t(`mat.${r.id}`), r.unitPrice, memory) : null;
+    return d && (d.status === 'up' || d.status === 'down') ? d : null;
+  };
   const project = draft.mode === 'project';
   return (
     <section aria-label={t('ws.list')} data-testid="ws-zone-b" className="space-y-2">
@@ -83,6 +96,14 @@ export default function PartidaList({ draft, groups, open, locked, onBlocked, on
                                   <span className="block text-xs font-light text-neutral-400 tabular-nums">
                                     {num(r.packs)} {unit(r.saleUnit)} · {money(r.total)}
                                   </span>
+                                  {(() => {
+                                    const d = drift(r);
+                                    return d && (
+                                      <span data-testid={`price-drift-${r.id}`} data-status={d.status} className={`block text-xs font-light ${d.status === 'up' ? 'text-amber-300/90' : 'text-brand/90'}`}>
+                                        {t(`price.drift.${d.status}`, { pct: num(Math.abs(d.diffPct)), ref: money(d.referencePrice) })}
+                                      </span>
+                                    );
+                                  })()}
                                 </span>
                                 <button
                                   type="button"
