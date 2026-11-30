@@ -3,13 +3,17 @@
 //
 //  - Health rule: above 30 °C -> 'hot' (hydrate, rotate the crew); below 5 °C -> 'cold' (cover up). Anything else is 'ok' (grey, no alarm).
 //  - Offline-first: every request has a short timeout; no signal / API down / garbage answer -> null and the indicator simply does not exist
-//    (never an error message). The last good reading is cached in localStorage for 2 hours (and served without any request while fresh).
+//    (never an error message). The last good reading is cached in localStorage for 3 hours (and served without any request while fresh);
+//    the card service (weatherService.js) also serves it as `stale` for up to 48 h when the network fails.
+//  - The place is geocoded in cascade (geocodePlace): every locality of an address, with the market's country first and once more without it.
+//  - analyzeWeatherAlerts: pure, offline rules that turn a reading (now + 7 days) into job / health alerts.
 //  - Privacy: only a city name or rounded coordinates leave the device; no identifiers.
 
 export const WEATHER_HOT = 30; // strictly above
 export const WEATHER_COLD = 5; // strictly below
-export const WEATHER_TTL_MS = 2 * 60 * 60 * 1000;
-export const WEATHER_TIMEOUT_MS = 4000;
+export const WEATHER_TTL_MS = 3 * 60 * 60 * 1000;
+export const WEATHER_STALE_MS = 48 * 60 * 60 * 1000; // an expired reading is still better than an empty badge for two days
+export const WEATHER_TIMEOUT_MS = 6000;
 export const WEATHER_CACHE_KEY = 'cp.weather.v1';
 export const GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 export const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
@@ -24,9 +28,14 @@ export function weatherLevel(temp) {
 
 export const round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
 
+const MAX_NAMES = 3;
+// a segment that is a street / a number, not a locality ("Av. Prat 450", "Calle Larga", "Ruta 5 Sur")
+const STREETISH = /\d|^(?:av|avda|avenida|calle|cl|pasaje|psje|pje|camino|ruta|via|viale|rua|street|st|road|rd|avenue|ave|strasse|straße)\b\.?/i;
+
 /**
- * What to look up for a project: a saved GPS point ({ lat, lng }), else the city text ("Santiago, RM" -> "Santiago") with the country of
- * the market as a filter. null when there is nothing to look up (no place, no weather).
+ * What to look up for a project: a saved GPS point ({ lat, lng }), else the city text with the country of the market as a filter.
+ * "Av. Prat 450, Concepción, Chile" -> names ['Concepción', 'Chile']: the pieces between commas, streets and numbers left out when there is
+ * a locality (they are only used when there is nothing else), at most 3, `name` = the first. null when there is nothing to look up.
  */
 export function weatherPlace(project, regionCode = '') {
   const loc = project?.location;
@@ -35,13 +44,15 @@ export function weatherPlace(project, regionCode = '') {
     const lng = round(loc.lng, 2);
     return { key: `gps:${lat},${lng}`, lat, lng };
   }
-  const name = String(project?.cityOrRegion || '')
-    .split(',')[0]
-    .trim()
-    .slice(0, 80);
-  if (name.length < 2) return null;
+  const parts = String(project?.cityOrRegion || '')
+    .split(',')
+    .map((x) => x.trim().slice(0, 80))
+    .filter((x, i, all) => x.length >= 2 && all.indexOf(x) === i);
+  const places = parts.filter((x) => !STREETISH.test(x));
+  const names = (places.length ? places : parts).slice(0, MAX_NAMES);
+  if (!names.length) return null;
   const country = /^[A-Za-z]{2}$/.test(regionCode) ? regionCode.toUpperCase() : '';
-  return { key: `city:${name.toLowerCase()}|${country}`, name, country };
+  return { key: `city:${names[0].toLowerCase()}|${country}`, name: names[0], names, country };
 }
 
 function readCache(storage) {
@@ -79,6 +90,26 @@ export async function getJson(fetchImpl, url, timeoutMs) {
   }
 }
 
+const believableCoords = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+
+/**
+ * City -> { lat, lng } (unrounded) or null. Cascade: every name of the place with the market's country, then (once) every name again without it,
+ * so a job outside the active market still resolves. At most 2 x 3 requests, in order, stopping at the first believable hit.
+ */
+export async function geocodePlace(place, { fetchImpl, timeoutMs = WEATHER_TIMEOUT_MS } = {}) {
+  const names = Array.isArray(place?.names) && place.names.length ? place.names : place?.name ? [place.name] : [];
+  for (const country of place?.country ? [place.country, ''] : ['']) {
+    for (const name of names) {
+      const q = new URLSearchParams({ name, count: '1', format: 'json' });
+      if (country) q.set('countryCode', country);
+      const geo = await getJson(fetchImpl, `${GEOCODE_URL}?${q}`, timeoutMs);
+      const hit = Array.isArray(geo?.results) ? geo.results[0] : null;
+      if (believableCoords(hit?.latitude, hit?.longitude)) return { lat: hit.latitude, lng: hit.longitude };
+    }
+  }
+  return null;
+}
+
 /**
  * The current weather at the project's place, or null (hide the indicator).
  * Resolves `{ temp, level, at, cached }`. Never throws.
@@ -98,15 +129,10 @@ export async function fetchWeather(place, { fetchImpl = globalThis.fetch, storag
       if (same && Number.isFinite(cache.lat) && Number.isFinite(cache.lng)) {
         ({ lat, lng } = cache); // the city was already resolved: skip the geocoding call
       } else {
-        const q = new URLSearchParams({ name: place.name, count: '1', format: 'json' });
-        if (place.country) q.set('countryCode', place.country);
-        const geo = await getJson(fetchImpl, `${GEOCODE_URL}?${q}`, timeoutMs);
-        const hit = Array.isArray(geo?.results) ? geo.results[0] : null;
-        lat = hit?.latitude;
-        lng = hit?.longitude;
-        if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-        lat = round(lat, 3);
-        lng = round(lng, 3);
+        const hit = await geocodePlace(place, { fetchImpl, timeoutMs });
+        if (!hit) return null;
+        lat = round(hit.lat, 3);
+        lng = round(hit.lng, 3);
       }
     }
 
@@ -119,4 +145,51 @@ export async function fetchWeather(place, { fetchImpl = globalThis.fetch, storag
   } catch {
     return null;
   }
+}
+
+// ---- alerts ---------------------------------------------------------------------------------------------------------------------------
+const num = (n) => (Number.isFinite(n) ? n : null);
+const isThunder = (x) => x.sky === 'storm' || x.code === 95 || x.code === 96 || x.code === 99;
+const upTo = (v, danger, warn) => (num(v) === null ? null : v >= danger ? 'danger' : v >= warn ? 'warn' : null); // high is bad (heat, wind)
+const downTo = (v, danger, warn) => (num(v) === null ? null : v <= danger ? 'danger' : v <= warn ? 'warn' : null); // low is bad (frost)
+
+// kind -> [severity, value] for one day-shaped reading. The ORDER of the kinds is the tie-break of the sorted alerts.
+const RULES = {
+  heat: (x) => [upTo(x.tMax, 36, 33), x.tMax], // heat stroke, concrete that sets too fast
+  storm: (x) => [isThunder(x) ? 'danger' : null, num(x.code)],
+  snow: (x) => [x.sky === 'snow' ? 'danger' : null, num(x.code)],
+  frost: (x) => [downTo(x.tMin, 0, 2), x.tMin], // curing of concrete / mortar, falls
+  wind: (x) => [upTo(x.windMax, 60, 45), x.windMax], // work at height, scaffolds, roofing
+  rain: (x) => {
+    const mm = num(x.rainMm);
+    if (mm !== null && mm >= 15) return ['danger', mm];
+    if (mm !== null && mm >= 5) return ['warn', mm];
+    return [num(x.rainProb) !== null && x.rainProb >= 70 ? 'warn' : null, x.rainProb]; // concrete, paint, excavation
+  },
+};
+const KINDS = Object.keys(RULES);
+const SEVERITY = { danger: 2, warn: 1 };
+
+/**
+ * A reading `{ temp, sky, code?, wind, days: [{ date, code, sky, tMax, tMin, rainMm, rainProb, windMax }] }` -> `{ level: 'ok' | 'warn' | 'danger', alerts }`.
+ * The current conditions count as day 0 (merged with the first forecast day when they share its date). Each alert is
+ * `{ kind, severity, date, dayOffset, value, isToday }`, one per (kind, date) with the highest severity, sorted danger first, then the nearest day,
+ * then heat / storm / snow / frost / wind / rain. Pure and offline; anything that is not a believable number is ignored.
+ */
+export function analyzeWeatherAlerts(weather) {
+  const w = weather && typeof weather === 'object' ? weather : {};
+  const days = (Array.isArray(w.days) ? w.days : []).filter((d) => d && typeof d === 'object');
+  const slots = [{ x: { sky: w.sky, code: w.code, tMax: w.temp, tMin: w.temp, windMax: w.wind }, date: days[0]?.date ?? null, dayOffset: 0 }];
+  days.forEach((d, i) => slots.push({ x: d, date: d.date ?? null, dayOffset: i }));
+  const found = new Map();
+  for (const { x, date, dayOffset } of slots) {
+    for (const kind of KINDS) {
+      const [severity, value] = RULES[kind](x);
+      if (!severity) continue;
+      const id = `${kind}|${date}`;
+      if (!found.has(id) || SEVERITY[severity] > SEVERITY[found.get(id).severity]) found.set(id, { kind, severity, date, dayOffset, value: num(value), isToday: dayOffset === 0 });
+    }
+  }
+  const alerts = [...found.values()].sort((a, b) => SEVERITY[b.severity] - SEVERITY[a.severity] || a.dayOffset - b.dayOffset || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+  return { level: alerts.length ? alerts[0].severity : 'ok', alerts };
 }
