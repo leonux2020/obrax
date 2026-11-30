@@ -1188,9 +1188,9 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const [reminders, setReminders] = useState(loadReminders); // the Copilot's reminders (localStorage 'cubrax.reminders')
   copilotScope.current = { projects, reminders, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
   const copilotReply = useMemo(
-    () => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects } : null),
+    () => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects } : { project: null, projects: copilotScope.current?.projects ?? [] }),
       getActionScope: () => ({ projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [], activeProjectId: copilotScope.current?.active?.id ?? null, project: copilotScope.current?.active ?? null }),
-      tone: () => loadVoicePrefs().tone }),
+      tone: () => loadVoicePrefs().tone, voiceMode: () => loadVoicePrefs().voiceEnabled }),
     []
   );
   // The Copilot only PROPOSES; these two are what the confirmation card calls. The real engine does the work (immutable), the result goes through the same setters as any

@@ -95,11 +95,36 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
   // The same dictation engine as the logbook (lib/useDictation.js): the words land in the field for the user to review; nothing is sent by itself.
   // (a chosen accent also decides the language the microphone listens in)
   const accented = prefs.accent !== 'auto';
-  const mic = useDictation({ lang: accented ? prefs.accent.slice(0, 2) : lang, locale: accented ? speechRecognitionLocale(lang, prefs.accent) : locale, getText: () => draftRef.current, onText: (full) => setDraft(sanitizeText(full, COPILOT_LIMITS.inputChars)) });
+  // One dictation = one record: the text the field held when it started, whether new words were heard, whether the user cancelled it (tapping the mic again / closing the panel)
+  const dictation = useRef({ base: '', heard: false, cancelled: false });
+  const sendRef = useRef(null);
+  const mic = useDictation({
+    lang: accented ? prefs.accent.slice(0, 2) : lang,
+    locale: accented ? speechRecognitionLocale(lang, prefs.accent) : locale,
+    getText: () => draftRef.current,
+    onText: (full) => {
+      const next = sanitizeText(full, COPILOT_LIMITS.inputChars);
+      if (next.trim() !== dictation.current.base.trim()) dictation.current.heard = true; // something was actually said
+      setDraft(next);
+    },
+  });
   const toggleMic = () => {
-    if (!mic.listening) stopCopilotSpeech(); // the voice never talks over the dictation
+    if (!mic.listening) {
+      stopCopilotSpeech(); // the voice never talks over the dictation
+      dictation.current = { base: draftRef.current, heard: false, cancelled: false };
+    } else dictation.current.cancelled = true; // a manual stop is a cancel: the words stay in the field, nothing is sent
     mic.toggle();
   };
+  // Hands-free: with Voice ON, when the recognition ends by itself with new words, the question goes without touching the arrow (once: the record is spent as it is sent)
+  const wasListening = useRef(false);
+  useEffect(() => {
+    const ended = wasListening.current && !mic.listening;
+    wasListening.current = mic.listening;
+    const d = dictation.current;
+    if (!ended || !d.heard || d.cancelled || !prefsRef.current.voiceEnabled) return;
+    dictation.current = { base: '', heard: false, cancelled: false };
+    sendRef.current?.();
+  }, [mic.listening]);
   const choose = (patch) => setPrefs(saveVoicePrefs({ ...prefsRef.current, ...patch }));
   const toggleVoice = () => {
     if (prefs.voiceEnabled) stopCopilotSpeech(); // OFF silences at once
@@ -111,6 +136,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     alive.current = true; // (re-armed on purpose: React's strict mode runs the cleanup once before the real mount)
     return () => {
       alive.current = false;
+      dictation.current.cancelled = true; // closing the panel before the end never sends
       pending.current?.abort(); // closing the panel / the page cancels the request in flight
       stopCopilotSpeech(); // ...and silences the voice
     };
@@ -218,6 +244,8 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     // hands-free: the COMPLETE answer (a local one at once, a streamed one when it ends) is read in the language the question was asked in
     if (answer && prefsRef.current.voiceEnabled) speakCopilotText(answer, { lang: detectQuestionLang(text, lang), accent: prefsRef.current.accent });
   };
+
+  sendRef.current = send;
 
   return (
     <section aria-label={t('studio.copilot')} data-testid="agent-chat" className={`flex min-h-0 flex-col ${className}`}>

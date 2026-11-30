@@ -16,7 +16,7 @@ import { DEFAULT_MODEL, FALLBACK_MODEL, thinkingFor } from './geminiRequests.js'
 import { baseOf } from './fx.js';
 import { dayOf, expensesTotal } from './ledger.js';
 import { extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
-import { computeBurnRate, computeProjectHealth } from './projectHealth.js';
+import { computeBurnRate, computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js';
 import { projectTotal } from './projectTotals.js';
 import { getRegion } from './regions.js';
 
@@ -76,6 +76,17 @@ const ACTION_PROTOCOL = [
 /** The fixed scope of the agent (~60 words): construction only; anything else is refused in one line and sent back to the job. + the action protocol. */
 export const CONSTRUCTION_GUARDRAIL = `${CONSTRUCTION_SCOPE}\n${ACTION_PROTOCOL}`;
 
+/** Voice mode (the answer will be LISTENED to): the maths stay silent and the answer is a verdict in two short sentences. Only travels when the voice is on. */
+const VOICE_MODE_LINE = 'Modo voz: haz los cálculos y comparaciones en silencio y responde en máximo 2 frases cortas, naturales para escuchar: veredicto directo primero, sin listas largas ni varias cifras; ofrece detalle solo si el usuario lo pide.';
+/** `voiceMode` may be a boolean or a function read at that moment (a function that throws is "off"). Only `true` turns it on. */
+const voiceOn = (voiceMode) => {
+  try {
+    return (typeof voiceMode === 'function' ? voiceMode() : voiceMode) === true;
+  } catch {
+    return false;
+  }
+};
+
 /** The three personalities (one short sentence each; the chosen one travels with every guarded question). */
 export const COPILOT_TONES = Object.freeze({
   executive: 'Tono: práctico, conciso y formal; datos primero, sin rodeos.',
@@ -132,14 +143,14 @@ export function selectConstructionSkill(question, { hasImage = false } = {}) {
 
 /**
  * The system parts of a guarded question: the hidden prompt, the data of the job (when there is any), and last the guardrail + the tone + the ONE skill of this question.
- * @param opts  { hasImage, tone: 'executive' | 'friendly' (default) | 'spark' }
+ * @param opts  { hasImage, tone: 'executive' | 'friendly' (default) | 'spark', voiceMode: boolean | () => boolean (the answer will be listened to: 2 short sentences) }
  * @returns {{ text: string }[]}
  */
-export function buildCopilotSystemPrompt(ctx, question, { hasImage = false, tone } = {}) {
+export function buildCopilotSystemPrompt(ctx, question, { hasImage = false, tone, voiceMode } = {}) {
   const parts = [{ text: COPILOT_SYSTEM_PROMPT }];
   if (typeof ctx === 'string' && ctx.trim()) parts.push({ text: ctx });
   const skill = selectConstructionSkill(question, { hasImage });
-  parts.push({ text: [CONSTRUCTION_GUARDRAIL, COPILOT_TONES[toneOf(tone)], skill ? COPILOT_SKILLS[skill] : ''].filter(Boolean).join('\n') });
+  parts.push({ text: [CONSTRUCTION_GUARDRAIL, COPILOT_TONES[toneOf(tone)], skill ? COPILOT_SKILLS[skill] : '', voiceOn(voiceMode) ? VOICE_MODE_LINE : ''].filter(Boolean).join('\n') });
   return parts;
 }
 
@@ -158,10 +169,14 @@ const BURN = /\b(ritmo|burn|dias de presupuesto|alcanza (el )?presupuesto|cuanto
 const BUDGET = /\b(presupuesto|saldo|disponible|remaining|budget|rimanente)\b/; // a bare \"cuánto me queda\" is ambiguous (cash? budget?): it goes to Gemini
 const HEALTH = /\b(salud|estado de (la |esta |este )?(obra|proyecto)|urgencia|semaforo|health|salute|stato (della|del) (cantiere|progetto)|project status)\b/;
 
+// which job is the healthiest / the most urgent (on text without accents): both read the same ranking of projectHealth.js
+const HEALTH_BEST = /\b(mejor salud|mejor estado de salud|salud mejor|mas saludable|mas sana|migliore salute|salute migliore|piu sano|piu in salute|healthiest|healthier|best health)\b/;
+const HEALTH_WORST = /\b(peor salud|peor estado|salud peor|menos saludable|mas urgentes?|mas criticas?|mas critico|peggiore salute|salute peggiore|meno sano|piu urgente|piu critic[oa]|worst health|least healthy|unhealthiest|most urgent|most critical)\b/;
+
 const LANG_WORDS = {
-  es: 'cuanto cuanta cuantos cual cuales que el los las mi mis es gasto gastos gastado obra queda mayor llevo hay proyecto presupuesto salud estado para por con una un y en mas'.split(' '),
-  it: 'quanto quanta quanti qual quale il lo gli dei delle mio mia ho speso spesa spese cantiere finora piu maggiore salute come sta di che'.split(' '),
-  en: 'how much many what is the my have has i spent spend expense expenses biggest largest project health so far of to and'.split(' '),
+  es: 'cuanto cuanta cuantos cual cuales que el los las mi mis es gasto gastos gastado obra queda mayor llevo hay proyecto presupuesto salud estado para por con una un y en mas mejor peor saludable'.split(' '),
+  it: 'quanto quanta quanti qual quale il lo gli dei delle mio mia ho speso spesa spese cantiere finora piu maggiore salute come sta di che migliore peggiore progetto'.split(' '),
+  en: 'how much many what is the my have has i spent spend expense expenses biggest largest project health so far of to and which worst best healthiest most urgent'.split(' '),
 };
 
 /**
@@ -235,6 +250,35 @@ const LOCAL_TEXT = {
     paceFull: 'Ritmo: {daily}/giorno · budget per ~{days} gg', paceDaily: 'Ritmo: {daily}/giorno', paceOver: 'Ritmo: budget esaurito', paceNone: 'Ritmo: dati insufficienti (mancano date o spese)',
   },
 };
+const COMPARE_TEXT = {
+  es: { best: '{a} es la obra con mejor salud: {score}/100{why}.', worst: '{a} es la más urgente: {score}/100{why}.', spent: ', con {pct} % del presupuesto gastado', next: ', por delante de {b}', behind: ', por debajo de {b}', tie: 'Hay empate: {a} y {b} tienen la misma salud ({score}/100).', one: 'Solo hay una obra abierta: {a}, con salud {score}/100.' },
+  en: { best: '{a} is the healthiest project: {score}/100{why}.', worst: '{a} is the most urgent: {score}/100{why}.', spent: ', with {pct} % of the budget spent', next: ', ahead of {b}', behind: ', behind {b}', tie: "It's a tie: {a} and {b} have the same health ({score}/100).", one: 'There is only one open project: {a}, health {score}/100.' },
+  it: { best: '{a} è il cantiere in migliore salute: {score}/100{why}.', worst: '{a} è il più urgente: {score}/100{why}.', spent: ', con il {pct} % del budget speso', next: ', davanti a {b}', behind: ', dietro a {b}', tie: 'Pareggio: {a} e {b} hanno la stessa salute ({score}/100).', one: "C'è un solo cantiere aperto: {a}, salute {score}/100." },
+};
+
+/**
+ * "Which job is the healthiest / the most urgent?" in ONE sentence: the open jobs are ranked by projectHealth.rankProjectsByUrgency (nothing is recalculated here); the winner comes
+ * first with its score and one reason (% of the budget spent, else how it stands against the next job). A tie of the top two and a single open job are said in one short sentence.
+ * null = not a comparison question, or no open job to talk about.
+ */
+function compareHealth(text, { project, projects, budget, when, lang }) {
+  const worst = HEALTH_WORST.test(text);
+  if (!worst && !HEALTH_BEST.test(text)) return null;
+  const list = Array.isArray(projects) && projects.length ? projects : isObject(project) ? [project] : [];
+  const ranked = rankProjectsByUrgency(list, { now: when, budgets: (p) => budgetOf(p, p.id === project?.id ? budget : null, when) }); // most urgent first
+  if (!ranked.length) return null;
+  const w = COMPARE_TEXT[detectQuestionLang(text, lang)];
+  const nameOf = (r) => flat(r.project?.draft?.project?.name) || '—';
+  const pair = worst ? ranked : [...ranked].reverse(); // the winner first
+  const [top, next] = pair;
+  const score = top.health.score;
+  if (!next) return { handled: true, source: 'local', text: fill(w.one, { a: nameOf(top), score }) };
+  if (next.health.score === score) return { handled: true, source: 'local', text: fill(w.tie, { a: nameOf(top), b: nameOf(next), score }) };
+  const pct = top.health.burn.spentPct;
+  const why = pct !== null && pct !== undefined ? fill(w.spent, { pct: Number(pct.toFixed(1)) }) : fill(worst ? w.behind : w.next, { b: nameOf(next) });
+  return { handled: true, source: 'local', text: fill(worst ? w.worst : w.best, { a: nameOf(top), score, why }) };
+}
+
 const fill = (s, params) => Object.entries(params).reduce((out, [k, v]) => out.split(`{${k}}`).join(String(v)), s);
 
 /** An amount in the money of the project's market (its currency, locale and decimals); a plain number when the market is unknown. Never throws. */
@@ -266,17 +310,20 @@ function budgetOf(project, budget, now) {
  * the one of the app's engines (ledger.expensesTotal, projectHealth.computeProjectHealth / computeBurnRate); nothing is recalculated here.
  * Open questions (write, analyse, why...), a photo, other jobs / the portfolio, specific categories (cement, collections, margin...) and long texts are NOT handled:
  * `{ handled: false }` and the question goes on to Gemini. Pure and offline; it never throws.
- * @param opts  { project (the open job), budget (its quote total; else its own quote), now, lang ('es' | 'it'; anything else answers in English), hasImage }
- *              (`projects` is accepted for symmetry with the context of the agent and not needed: the shortcut speaks about the open job only)
+ * @param opts  { project (the open job), projects (all the jobs: only the health comparison between jobs uses them), budget (the open job's quote total; else its own quote), now, lang ('es' | 'it'; anything else answers in English), hasImage }
  * @returns {{ handled: true, text: string, source: 'local' } | { handled: false }}
  */
 export function tryLocalCopilotAnswer(question, opts) {
   const NO = { handled: false };
   try {
-    const { project, budget = null, now, lang = 'es', hasImage = false } = isObject(opts) ? opts : {};
-    if (hasImage || !isObject(project) || !isObject(project.draft)) return NO;
+    const { project, projects, budget = null, now, lang = 'es', hasImage = false } = isObject(opts) ? opts : {};
+    if (hasImage) return NO;
     const text = fold(clean(question, COPILOT_LIMITS.inputChars));
     if (!text || text.length > LOCAL_MAX_CHARS || OPEN.test(text) || OTHER_SCOPE.test(text) || OTHER_TOPIC.test(text)) return NO;
+    // "which job is the healthiest / most urgent?" compares the jobs: it works from the general menu too (no open job needed)
+    const compared = compareHealth(text, { project, projects, budget, when: Number.isFinite(now) ? now : Date.now(), lang });
+    if (compared) return compared;
+    if (!isObject(project) || !isObject(project.draft)) return NO;
 
     const burnAsked = BURN.test(text);
     const topAsked = BIGGEST.test(text) && !SPENT_DETAIL.test(text);
@@ -347,11 +394,14 @@ const userParts = (text, image) => [
 ];
 
 /** The request body of ONE question: hidden system prompt + the local data as a second system part + the conversation + the question. Pure. */
-export function buildChatRequest({ question, context = '', turns = [], model = FALLBACK_MODEL, image = null, guard = false, tone }) {
+export function buildChatRequest({ question, context = '', turns = [], model = FALLBACK_MODEL, image = null, guard = false, tone, voiceMode }) {
   const asked = clean(question, COPILOT_LIMITS.inputChars);
   let system = [{ text: COPILOT_SYSTEM_PROMPT }];
-  if (guard) system = buildCopilotSystemPrompt(context, asked, { hasImage: Boolean(image?.data), tone }); // + the construction guardrail and ONE micro-skill
-  else if (typeof context === 'string' && context.trim()) system.push({ text: context });
+  if (guard) system = buildCopilotSystemPrompt(context, asked, { hasImage: Boolean(image?.data), tone, voiceMode }); // + the construction guardrail, ONE micro-skill and, when the voice is on, the short-answer line
+  else {
+    if (typeof context === 'string' && context.trim()) system.push({ text: context });
+    if (voiceOn(voiceMode)) system.push({ text: VOICE_MODE_LINE });
+  }
   return {
     systemInstruction: { parts: system },
     contents: [...turns, { role: 'user', parts: userParts(asked, image) }],
@@ -467,12 +517,13 @@ export function normalizeReply(value) {
  * @param getKey      () => the user's key ('' = none, and nothing is sent)
  * @param onChunk (per question, in the options of the reply) (accumulatedText) => void: the answer as it arrives; the returned promise still resolves the full text
  * @param tone  'executive' | 'friendly' (default) | 'spark', or a function returning one (read at every question)
+ * @param voiceMode  boolean or () => boolean (read at every question): when on, Gemini is asked for at most 2 short sentences to be listened to
  * @param getLocalScope  () => { project, projects?, budget? } of the OPEN job (or null): enables the on-device shortcut of tryLocalCopilotAnswer for questions without a photo
  * @param getActionScope  () => { projects, reminders, activeProjectId } (or null): enables the safe actions (a clear command is PROPOSED on the device, nothing is applied here);
  *                        without it the scope of `getLocalScope` is used. The reply is then a string, or { text, source, proposedAction, preview } when there is a proposal.
  * @param fetchImpl   injectable fetch (tests)
  */
-export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiKey, fetchImpl, models = COPILOT_MODELS, now = Date.now, getLocalScope = null, getActionScope = null, tone } = {}) {
+export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiKey, fetchImpl, models = COPILOT_MODELS, now = Date.now, getLocalScope = null, getActionScope = null, tone, voiceMode } = {}) {
   return async (text, { history = [], signal, image: photo = null, lang, onChunk } = {}) => {
     const question = clean(text, COPILOT_LIMITS.inputChars);
     if (!question && !photo) return '';
@@ -534,6 +585,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
     } catch {
       voice = undefined; // a tone that cannot be read is the default one
     }
+    const speaking = voiceOn(voiceMode); // read now, once per question (the same value for the fallback model)
     const turns = historyToTurns(history);
     const listener =
       typeof onChunk === 'function'
@@ -546,7 +598,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
           }
         : undefined;
     const payload = await geminiGenerate({
-      bodyFor: (model) => buildChatRequest({ question, context, turns, model, image, guard: true, tone: voice }),
+      bodyFor: (model) => buildChatRequest({ question, context, turns, model, image, guard: true, tone: voice, voiceMode: speaking }),
       key,
       fetchImpl: fetchImpl ?? globalThis.fetch, // looked up at the moment of the question, not when the app starts
       signal,
