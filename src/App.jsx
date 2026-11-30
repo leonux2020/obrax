@@ -1159,7 +1159,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   // ref (the projects the app holds = what it loaded from / saves to IndexedDB, plus the edits not yet written), so the agent never answers from a stale copy.
   const copilotScope = useRef(null);
   copilotScope.current = { projects, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
-  const copilotReply = useMemo(() => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}) }), []);
+  const copilotReply = useMemo(() => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects } : null) }), []);
   // The screen of the work area. On a phone it is the whole screen with the bottom navigation under it; on a desktop (>= 1024 px) the same screen is the CENTRE
   // column of CUBRAX Studio (DesktopLayout), beside the projects menu and the copilot.
   const body = projects === null ? (
