@@ -1,7 +1,7 @@
 // The brain of the Copilot: hidden system prompt, local RAG (the data of the job as context of every question), the BYOK call to Gemini and the quiet errors.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { buildCopilotContext, CONTEXT_CLOSE, CONTEXT_LIMITS, CONTEXT_OPEN } from '../src/lib/copilotContext.js';
-import { CONSTRUCTION_GUARDRAIL, COPILOT_LIMITS, COPILOT_MODELS, COPILOT_SYSTEM_PROMPT, buildChatRequest, chatText, copilotErrorKey, createGeminiCopilot, historyToTurns } from '../src/lib/copilot.js';
+import { CONSTRUCTION_GUARDRAIL, COPILOT_TONES, COPILOT_LIMITS, COPILOT_MODELS, COPILOT_SYSTEM_PROMPT, buildChatRequest, chatText, copilotErrorKey, createGeminiCopilot, historyToTurns } from '../src/lib/copilot.js';
 import { newProject } from '../src/lib/projects.js';
 import { DICT } from '../src/lib/dict.js';
 import { geminiError, geminiFetch, geminiReply, seedKey, TEST_KEY } from './helpers/gemini.js';
@@ -188,8 +188,8 @@ describe('the agent: createGeminiCopilot (BYOK)', () => {
   it('a context that throws never stops the conversation: it answers without data', async () => {
     const { calls, ask } = agent(() => geminiReply('ok'), { getContext: () => { throw new Error('boom'); } });
     expect(await ask('hola')).toBe('ok');
-    // no data part: only the prompt and (since 10A) the construction guardrail, which a question without a topic carries alone
-    expect(calls[0].body.systemInstruction.parts.map((p) => p.text)).toEqual([COPILOT_SYSTEM_PROMPT, CONSTRUCTION_GUARDRAIL]);
+    // no data part: only the prompt and (since 10A) the construction guardrail + the default tone (10C), which a question without a topic carries alone
+    expect(calls[0].body.systemInstruction.parts.map((p) => p.text)).toEqual([COPILOT_SYSTEM_PROMPT, `${CONSTRUCTION_GUARDRAIL}\n${COPILOT_TONES.friendly}`]);
   });
 
   describe('a photo with the question (multimodal)', () => {
