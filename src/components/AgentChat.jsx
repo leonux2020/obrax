@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
-import { COPILOT_LIMITS, cleanReply, copilotErrorKey, createEchoCopilot } from '../lib/copilot.js';
+import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang } from '../lib/copilot.js';
+import { ACCENTS, loadVoicePrefs, saveVoicePrefs, speakCopilotText, speechRecognitionLocale, stopCopilotSpeech } from '../lib/copilotVoice.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { PhotoError, compressImage } from '../lib/photos.js';
 import { useDictation } from '../lib/useDictation.js';
@@ -34,6 +35,24 @@ const SendIcon = () => (
   </svg>
 );
 
+const SpeakerIcon = ({ on }) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="speaker">
+    <path d="M4 9v6h4l5 4V5L8 9H4Z" />
+    {on ? <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /> : <path d="M17 9l5 6M22 9l-5 6" />}
+  </svg>
+);
+
+const SlidersIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="sliders">
+    <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+    <circle cx="16" cy="7" r="2" />
+    <circle cx="8" cy="17" r="2" />
+  </svg>
+);
+
+// the language names are written in their own language on purpose: they are the same in every UI language
+const ACCENT_NAME = { 'es-ES': 'Español (España)', 'es-CL': 'Español (Chile)', 'it-IT': 'Italiano', 'en-US': 'English (US)' };
+
 /**
  * The Copilot chat: a quiet message history (yours on the right, the agent's on the left, rounded bubbles) and one input at the bottom.
  * `reply(text, { t, lang, history, signal })` is the whole connection to the agent (see lib/copilot.js): the app hands it the Gemini agent (BYOK + the local data
@@ -44,6 +63,10 @@ const SendIcon = () => (
  */
 export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage }) {
   const { t, lang, locale } = useI18n();
+  const [prefs, setPrefs] = useState(loadVoicePrefs); // voice on/off, personality, accent (kept on this device)
+  const [voicePanel, setVoicePanel] = useState(false); // the compact fold with personality + accent
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const [messages, setMessages] = useState([]); // { id, role: 'user' | 'agent', text }
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -60,7 +83,18 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
   draftRef.current = draft;
   const scopeName = typeof scope === 'string' && scope.trim() ? scope.trim() : t('studio.chat.scope.all'); // the job in context, or the whole portfolio
   // The same dictation engine as the logbook (lib/useDictation.js): the words land in the field for the user to review; nothing is sent by itself.
-  const mic = useDictation({ lang, locale, getText: () => draftRef.current, onText: (full) => setDraft(sanitizeText(full, COPILOT_LIMITS.inputChars)) });
+  // (a chosen accent also decides the language the microphone listens in)
+  const accented = prefs.accent !== 'auto';
+  const mic = useDictation({ lang: accented ? prefs.accent.slice(0, 2) : lang, locale: accented ? speechRecognitionLocale(lang, prefs.accent) : locale, getText: () => draftRef.current, onText: (full) => setDraft(sanitizeText(full, COPILOT_LIMITS.inputChars)) });
+  const toggleMic = () => {
+    if (!mic.listening) stopCopilotSpeech(); // the voice never talks over the dictation
+    mic.toggle();
+  };
+  const choose = (patch) => setPrefs(saveVoicePrefs({ ...prefsRef.current, ...patch }));
+  const toggleVoice = () => {
+    if (prefs.voiceEnabled) stopCopilotSpeech(); // OFF silences at once
+    choose({ voiceEnabled: !prefs.voiceEnabled });
+  };
   const micIssue = mic.issue ? { denied: 'log.dictateDenied', unsupported: 'log.dictateUnsupported', network: 'log.dictateNetwork' }[mic.issue] || 'log.dictateError' : '';
 
   useEffect(() => {
@@ -68,6 +102,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     return () => {
       alive.current = false;
       pending.current?.abort(); // closing the panel / the page cancels the request in flight
+      stopCopilotSpeech(); // ...and silences the voice
     };
   }, []);
   useEffect(() => {
@@ -97,6 +132,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     event?.preventDefault();
     if ((!text && !photo) || thinking || photoBusy || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
     const image = photo?.dataUrl;
+    stopCopilotSpeech(); // a new question: the previous answer stops being read
     push('user', text, false, Boolean(image));
     setDraft('');
     setPhoto(null); // the photo belongs to THIS question only: it never stays in the panel nor in the history
@@ -123,6 +159,8 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     if (live) setMessages((list) => list.map((m) => (m.id === live ? { ...m, ...final } : m))); // the streamed bubble becomes the final one: never a second bubble
     else push('agent', final.text, Boolean(final.error));
     setThinking(false);
+    // hands-free: the COMPLETE answer (a local one at once, a streamed one when it ends) is read in the language the question was asked in
+    if (answer && prefsRef.current.voiceEnabled) speakCopilotText(answer, { lang: detectQuestionLang(text, lang), accent: prefsRef.current.accent });
   };
 
   return (
@@ -133,10 +171,56 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
             <BackIcon />
           </button>
         )}
-        <p className={`min-w-0 flex-1 truncate text-xs font-light text-neutral-400 ${onClose ? '' : 'px-4 pt-2'}`} data-testid="agent-scope">
+        <p className={`min-w-0 flex-1 truncate text-xs font-light text-neutral-400 ${onClose ? '' : 'px-4'}`} data-testid="agent-scope">
           {scopeName}
         </p>
+        <button
+          type="button"
+          onClick={toggleVoice}
+          aria-pressed={prefs.voiceEnabled}
+          aria-label={prefs.voiceEnabled ? t('studio.chat.voice.mute') : t('studio.chat.voice.unmute')}
+          data-testid="agent-voice"
+          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition active:scale-95 active:opacity-70 ${prefs.voiceEnabled ? 'bg-brand/20 text-brand' : 'text-neutral-300'}`}
+        >
+          <SpeakerIcon on={prefs.voiceEnabled} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setVoicePanel((open) => !open)}
+          aria-expanded={voicePanel}
+          aria-label={t('studio.chat.voice.settings')}
+          data-testid="agent-voice-settings"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-neutral-300 transition active:scale-95 active:opacity-70"
+        >
+          <SlidersIcon />
+        </button>
       </div>
+      {voicePanel && (
+        <div className="shrink-0 space-y-3 px-4 pb-2" data-testid="agent-voice-panel">
+          {[
+            ['studio.chat.tone.title', 'tone', Object.keys(COPILOT_TONES), (id) => t(`studio.chat.tone.${id}`)],
+            ['studio.chat.accent.title', 'accent', ACCENTS, (id) => (id === 'auto' ? t('studio.chat.accent.auto') : ACCENT_NAME[id])],
+          ].map(([title, field, ids, label]) => (
+            <div key={field} role="group" aria-label={t(title)} className="space-y-1">
+              <p className="text-xs font-light text-neutral-400">{t(title)}</p>
+              <div className="flex flex-wrap gap-2">
+                {ids.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => choose({ [field]: id })}
+                    aria-pressed={prefs[field] === id}
+                    data-testid={`agent-${field}-${id}`}
+                    className={`min-h-[44px] rounded-full px-4 text-sm transition active:scale-95 active:opacity-70 ${prefs[field] === id ? 'bg-brand/20 font-normal text-brand' : 'bg-white/5 font-light text-neutral-300'}`}
+                  >
+                    {label(id)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3" data-testid="agent-scroll">
         <ol role="log" aria-live="polite" aria-label={t('studio.chat.history')} className="flex flex-col gap-3">
           {messages.length === 0 && (
@@ -215,7 +299,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
           {mic.supported && (
             <button
               type="button"
-              onClick={mic.toggle}
+              onClick={toggleMic}
               aria-pressed={mic.listening}
               aria-label={mic.listening ? t('log.dictate.stop') : t('log.dictate')}
               data-testid="agent-mic"
