@@ -69,11 +69,12 @@ import AppShell from './components/AppShell.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import DesktopLayout from './components/DesktopLayout.jsx';
-import AgentChat from './components/AgentChat.jsx';
+import AgentChat, { CopilotActionsContext } from './components/AgentChat.jsx';
 import { CopilotDockContext } from './components/workspace/Dock.jsx';
 import { useIsDesktop } from './lib/useIsDesktop.js';
 import { createGeminiCopilot } from './lib/copilot.js';
 import { loadVoicePrefs } from './lib/copilotVoice.js';
+import { applyCopilotAction, revertCopilotAction } from './lib/copilotActions.js';
 import { buildCopilotContext } from './lib/copilotContext.js';
 import ProjectSheet from './components/ProjectSheet.jsx';
 import SettingsView from './components/SettingsView.jsx';
@@ -129,6 +130,31 @@ function bootProjects(region) {
 /** Test hook: forget the shared boot so a fresh mount reads the store again. */
 export const resetBoot = () => {
   bootPromise = null;
+};
+
+// The Copilot's reminders (safe actions, copilotActions.js) live on this device only: one JSON list in localStorage, read once at boot.
+const REMINDERS_KEY = 'cubrax.reminders';
+const REMINDERS_MAX = 200;
+const cleanReminder = (r) => {
+  const text = typeof r?.text === 'string' ? r.text.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  if (!text || typeof r.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(r.id)) return null;
+  return { id: r.id, text, dueDate: typeof r.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dueDate) ? r.dueDate : '', projectId: typeof r.projectId === 'string' && r.projectId ? r.projectId : null, createdAt: Number.isFinite(r.createdAt) ? r.createdAt : 0, done: r.done === true };
+};
+/** The stored reminders, validated: corrupt JSON, a non-list or junk entries give [] / are dropped (never a crash). */
+const loadReminders = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REMINDERS_KEY) || 'null');
+    return Array.isArray(raw) ? raw.map(cleanReminder).filter(Boolean).slice(0, REMINDERS_MAX) : [];
+  } catch {
+    return [];
+  }
+};
+const saveReminders = (list) => {
+  try {
+    localStorage.setItem(REMINDERS_KEY, JSON.stringify(list));
+  } catch {
+    /* private mode / full storage: the reminders still work for this session */
+  }
 };
 
 /** Back to the opening screen with a clean page load (the app lives at the site root). */
@@ -1159,8 +1185,49 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   // The Copilot of CUBRAX Studio: Gemini with the user's own key + the local data of what is on screen. The data is read at the moment of every question from this
   // ref (the projects the app holds = what it loaded from / saves to IndexedDB, plus the edits not yet written), so the agent never answers from a stale copy.
   const copilotScope = useRef(null);
-  copilotScope.current = { projects, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
-  const copilotReply = useMemo(() => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects } : null), tone: () => loadVoicePrefs().tone }), []);
+  const [reminders, setReminders] = useState(loadReminders); // the Copilot's reminders (localStorage 'cubrax.reminders')
+  copilotScope.current = { projects, reminders, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
+  const copilotReply = useMemo(
+    () => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects } : null),
+      getActionScope: () => ({ projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [], activeProjectId: copilotScope.current?.active?.id ?? null, project: copilotScope.current?.active ?? null }),
+      tone: () => loadVoicePrefs().tone }),
+    []
+  );
+  // The Copilot only PROPOSES; these two are what the confirmation card calls. The real engine does the work (immutable), the result goes through the same setters as any
+  // edit (projects: stamped + saved + synced; reminders: localStorage), and the token it returns is what "Deshacer" hands back.
+  const commitCopilot = useCallback(
+    (out) => {
+      const live = copilotScope.current;
+      if (out.projects !== live.projects) setProjects(out.projects);
+      if (out.reminders !== live.reminders) {
+        setReminders(out.reminders);
+        saveReminders(out.reminders);
+      }
+      copilotScope.current = { ...live, projects: out.projects, reminders: out.reminders }; // a second tap before the next render still sees this one
+    },
+    [setProjects]
+  );
+  const onApplyAction = useCallback(
+    (action, { lang } = {}) => {
+      const live = copilotScope.current;
+      if (!live?.projects) return { ok: false, reason: 'loading' }; // the projects are still loading from IndexedDB
+      const out = applyCopilotAction({ projects: live.projects, reminders: live.reminders }, action, { now: Date.now(), activeProjectId: live.active?.id ?? null, lang });
+      if (out.ok) commitCopilot(out);
+      return out;
+    },
+    [commitCopilot]
+  );
+  const onRevertAction = useCallback(
+    (undoToken, { lang } = {}) => {
+      const live = copilotScope.current;
+      if (!live?.projects) return { ok: false, reason: 'loading' };
+      const out = revertCopilotAction({ projects: live.projects, reminders: live.reminders }, undoToken, { lang });
+      if (out.ok) commitCopilot(out);
+      return out;
+    },
+    [commitCopilot]
+  );
+  const copilotActions = useMemo(() => ({ onApplyAction, onRevertAction }), [onApplyAction, onRevertAction]); // every chat (phone screen, phone overlay, desktop column) gets them through this context
   // The screen of the work area. On a phone it is the whole screen with the bottom navigation under it; on a desktop (>= 1024 px) the same screen is the CENTRE
   // column of CUBRAX Studio (DesktopLayout), beside the projects menu and the copilot.
   const body = projects === null ? (
@@ -1288,7 +1355,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       ) : !user ? (
         <Login onLogin={signIn} />
       ) : (
-        <>
+        <CopilotActionsContext.Provider value={copilotActions}>
           {desktop ? (
             <DesktopLayout
               banner={<Header pwa={pwa} />}
@@ -1327,7 +1394,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
           )}
           {paywall && <ProPaywall feature={paywall} onClose={() => setPaywall(null)} />}
           <ToastHost />
-        </>
+        </CopilotActionsContext.Provider>
       )}
       {restoreOffer && <RestorePrompt onRestore={restoreOffered} onLater={() => setRestoreOffer(false)} onDone={finishOffer} />}
      </BackupStatusContext.Provider>

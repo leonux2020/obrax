@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
-import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang } from '../lib/copilot.js';
+import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang, hideActionTag, normalizeReply } from '../lib/copilot.js';
 import { ACCENTS, loadVoicePrefs, saveVoicePrefs, speakCopilotText, speechRecognitionLocale, stopCopilotSpeech } from '../lib/copilotVoice.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { PhotoError, compressImage } from '../lib/photos.js';
@@ -60,8 +60,18 @@ const ACCENT_NAME = { 'es-ES': 'Español (España)', 'es-CL': 'Español (Chile)'
  * panel, never an error screen, and it is not part of the conversation that travels with the next question.
  * One photo can go with a question: it is shrunk on the device by the photo pipeline of the app (`compress` = photos.js compressImage, no date stamp), shown as a
  * small preview, handed to the agent as `image` (a data URL) and dropped when sent: the history keeps the text only, never the picture.
+ * An answer may carry a PROPOSAL ({ text, proposedAction, preview }, see lib/copilot.js): it is drawn as a small card below the bubble with Confirmar / Cancelar. Only
+ * Confirmar calls `onApplyAction(action, { lang })` (-> { ok, undoToken, summary }); the confirmed card offers Deshacer (`onRevertAction(undoToken, { lang })`). Without
+ * `onApplyAction` there is no card, only the text.
  */
-export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage }) {
+/** The executors of a proposal ({ onApplyAction, onRevertAction }) given by the app to EVERY chat it draws (the desktop column included); props win over it. */
+export const CopilotActionsContext = createContext(null);
+const STATUS_KEY = { applied: 'done', cancelled: 'cancelled', undone: 'undone', failed: 'failed' };
+
+export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage, onApplyAction: applyProp = null, onRevertAction: revertProp = null }) {
+  const given = useContext(CopilotActionsContext);
+  const onApplyAction = applyProp ?? given?.onApplyAction ?? null;
+  const onRevertAction = revertProp ?? given?.onRevertAction ?? null;
   const { t, lang, locale } = useI18n();
   const [prefs, setPrefs] = useState(loadVoicePrefs); // voice on/off, personality, accent (kept on this device)
   const [voicePanel, setVoicePanel] = useState(false); // the compact fold with personality + accent
@@ -109,6 +119,49 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     end.current?.scrollIntoView?.({ block: 'end' }); // the newest message is always in sight
   }, [messages, thinking]);
 
+  const handled = useRef(new Set()); // one tap, one effect: a double tap never applies (or reverts) twice
+  const patchProposal = (id, patch) => setMessages((list) => list.map((m) => (m.id === id && m.proposal ? { ...m, proposal: { ...m.proposal, ...patch } } : m)));
+  const once = (m, step) => {
+    const key = `${m.id}:${step}`;
+    if (handled.current.has(key) || m.proposal?.state !== (step === 'undo' ? 'applied' : 'pending')) return false;
+    handled.current.add(key);
+    return true;
+  };
+  const confirmAction = (m) => {
+    if (!once(m, 'confirm')) return;
+    let out = null;
+    try {
+      out = onApplyAction?.(m.proposal.action, { lang: m.proposal.lang });
+    } catch {
+      out = null; // an engine that fails never breaks the panel
+    }
+    if (!out?.ok) return patchProposal(m.id, { state: 'failed' });
+    patchProposal(m.id, { state: 'applied', undoToken: out.undoToken });
+    if (prefsRef.current.voiceEnabled && out.summary) speakCopilotText(out.summary, { lang: m.proposal.lang, accent: prefsRef.current.accent }); // a brief spoken confirmation
+  };
+  const cancelAction = (m) => {
+    if (once(m, 'cancel')) patchProposal(m.id, { state: 'cancelled' });
+  };
+  const undoAction = (m) => {
+    if (!once(m, 'undo')) return;
+    let out = null;
+    try {
+      out = onRevertAction?.(m.proposal.undoToken, { lang: m.proposal.lang });
+    } catch {
+      out = null;
+    }
+    patchProposal(m.id, { state: out?.ok ? 'undone' : 'failed', undoToken: null });
+  };
+  /** The readable summary of a proposal (one line, the project and the data of the action). */
+  const describeProposal = ({ action, preview }) => {
+    const project = preview?.project || '—';
+    const due = action.dueDate ? ` · ${t('studio.chat.act.due', { date: action.dueDate })}` : '';
+    if (action.type === 'add_log') return t('studio.chat.act.add_log', { project, text: action.text });
+    if (action.type === 'add_expense') return t('studio.chat.act.add_expense', { project, amount: preview?.amount || String(action.amount), text: action.description });
+    if (action.type === 'remove_reminder') return t('studio.chat.act.remove_reminder', { text: preview?.reminder || action.reminderId });
+    return `${preview?.project ? t('studio.chat.act.add_reminder_project', { project, text: action.text }) : t('studio.chat.act.add_reminder', { text: action.text })}${due}`;
+  };
+
   const push = (role, body, error = false, withPhoto = false) =>
     setMessages((list) => [...list, { id: (seq.current += 1), role, text: body, ...(error ? { error: true } : {}), ...(withPhoto ? { photo: true } : {}) }].slice(-COPILOT_LIMITS.historyMessages));
 
@@ -140,24 +193,27 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     const ctl = new AbortController();
     pending.current = ctl;
     let answer = '';
+    let proposal = null;
     let failure = null;
     let live = 0; // id of the answer bubble that grows while the words arrive (0 = nothing streamed: the answer comes in one piece)
     const onChunk = (partial) => {
-      const shown = cleanReply(partial);
+      const shown = cleanReply(hideActionTag(partial)); // never the raw <CUBRAX_ACTION> block, not even half-written
       if (!alive.current || ctl.signal.aborted || !shown) return;
       if (!live) live = seq.current += 1;
       setMessages((list) => (list.some((m) => m.id === live) ? list.map((m) => (m.id === live ? { ...m, text: shown } : m)) : [...list, { id: live, role: 'agent', text: shown }].slice(-COPILOT_LIMITS.historyMessages)));
     };
     try {
-      answer = cleanReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, onChunk, ...(image ? { image } : {}) }));
+      const got = normalizeReply(await reply(text, { t, lang, history: messages.filter((m) => !m.error), signal: ctl.signal, onChunk, ...(image ? { image } : {}) }));
+      answer = got.text;
+      if (got.proposedAction && onApplyAction) proposal = { action: got.proposedAction, preview: got.preview || {}, state: 'pending', lang: detectQuestionLang(text, lang) };
     } catch (err) {
       failure = err; // a failing agent never breaks the panel: it says so, quietly
     }
     pending.current = null;
     if (!alive.current) return;
-    const final = answer ? { text: answer } : { text: t(copilotErrorKey(failure)), error: true };
+    const final = answer ? { text: answer, ...(proposal ? { proposal } : {}) } : { text: t(copilotErrorKey(failure)), error: true };
     if (live) setMessages((list) => list.map((m) => (m.id === live ? { ...m, ...final } : m))); // the streamed bubble becomes the final one: never a second bubble
-    else push('agent', final.text, Boolean(final.error));
+    else setMessages((list) => [...list, { id: (seq.current += 1), role: 'agent', ...final }].slice(-COPILOT_LIMITS.historyMessages));
     setThinking(false);
     // hands-free: the COMPLETE answer (a local one at once, a streamed one when it ends) is read in the language the question was asked in
     if (answer && prefsRef.current.voiceEnabled) speakCopilotText(answer, { lang: detectQuestionLang(text, lang), accent: prefsRef.current.accent });
@@ -229,7 +285,8 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
             </li>
           )}
           {messages.map((m) => (
-            <li key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <Fragment key={m.id}>
+            <li className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <p
                 data-testid={`agent-msg-${m.id}`}
                 data-role={m.role}
@@ -241,6 +298,35 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
                 {m.photo && <span className="block text-xs font-light text-neutral-300">{t('studio.chat.photo.sent')}</span>}
               </p>
             </li>
+            {m.proposal && onApplyAction && (
+              <li className="flex justify-start">
+                <div data-testid="agent-action" data-state={m.proposal.state} className="max-w-[85%] space-y-2 rounded-2xl bg-white/5 px-3.5 py-3">
+                  <p className="break-words text-sm font-light leading-snug text-neutral-100">{describeProposal(m.proposal)}</p>
+                  {m.proposal.state === 'pending' ? (
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => confirmAction(m)} data-testid="agent-action-confirm" className="min-h-[44px] flex-1 rounded-full bg-brand px-4 text-sm font-normal text-black transition active:scale-95 active:opacity-70">
+                        {t('studio.chat.act.confirm')}
+                      </button>
+                      <button type="button" onClick={() => cancelAction(m)} data-testid="agent-action-cancel" className="min-h-[44px] flex-1 rounded-full bg-white/10 px-4 text-sm font-light text-neutral-300 transition active:scale-95 active:opacity-70">
+                        {t('studio.chat.act.cancel')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <p role="status" data-testid="agent-action-status" className={`text-xs font-light ${m.proposal.state === 'failed' ? 'text-red-400/90' : 'text-neutral-400'}`}>
+                        {t(`studio.chat.act.${STATUS_KEY[m.proposal.state]}`)}
+                      </p>
+                      {m.proposal.state === 'applied' && (
+                        <button type="button" onClick={() => undoAction(m)} data-testid="agent-action-undo" className="min-h-[44px] rounded-full bg-white/10 px-4 text-sm font-light text-neutral-100 transition active:scale-95 active:opacity-70">
+                          {t('studio.chat.act.undo')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </li>
+            )}
+            </Fragment>
           ))}
           {thinking && messages[messages.length - 1]?.role !== 'agent' && ( // the dots wait for the first words; once the answer bubble exists it is the sign of life
             <li className="flex justify-start" data-testid="agent-thinking" aria-label={t('studio.chat.thinking')}>
