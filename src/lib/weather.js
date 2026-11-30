@@ -193,3 +193,32 @@ export function analyzeWeatherAlerts(weather) {
   const alerts = [...found.values()].sort((a, b) => SEVERITY[b.severity] - SEVERITY[a.severity] || a.dayOffset - b.dayOffset || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
   return { level: alerts.length ? alerts[0].severity : 'ok', alerts };
 }
+
+/**
+ * A short, capitalized weekday ("Lun", "Mon", "Mar") for a 'YYYY-MM-DD' date in the language of the app, with Intl (no dependencies).
+ * '' for anything that is not a real calendar date; an unknown language falls back to English. Never throws. (The date is read as UTC: the
+ * forecast days are already the calendar days of the job's place.)
+ */
+export function weekdayShort(date, lang = 'es') {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof date === 'string' ? date : '');
+  if (!m) return '';
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const when = new Date(Date.UTC(y, mo - 1, d));
+  if (when.getUTCFullYear() !== y || when.getUTCMonth() !== mo - 1 || when.getUTCDate() !== d) return '';
+  for (const locale of [typeof lang === 'string' && lang ? lang : 'en', 'en']) {
+    try {
+      const name = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(when).replace(/[.\s]/g, '').slice(0, 3);
+      if (name) return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
+    } catch {
+      /* an invalid language tag: try the fallback */
+    }
+  }
+  return '';
+}
+
+/** The alerts of `analyzeWeatherAlerts` -> `{ [date]: 'warn' | 'danger' }` (the worst of each day), to tint the days of a strip. */
+export function alertLevelByDate(alerts) {
+  const out = {};
+  for (const a of Array.isArray(alerts) ? alerts : []) if (a?.date && out[a.date] !== 'danger') out[a.date] = a.severity;
+  return out;
+}

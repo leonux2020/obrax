@@ -1,5 +1,6 @@
 import { useI18n } from '../lib/i18n.jsx';
 import { windDisplay } from '../lib/weatherService.js';
+import { weekdayShort } from '../lib/weather.js';
 
 const Svg = ({ children, size = 18 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true">
@@ -90,22 +91,58 @@ export const WindIcon = () => (
   </Svg>
 );
 
+const RISK = { warn: 'text-amber-400/90', danger: 'text-red-400/90' }; // desaturated, never neon
+
+/** "Hoy: calor extremo. Hidrata, ..." — the localized sentence of an alert of lib/weather.js (the day, the risk and what it affects). */
+export function alertText(t, lang, alert) {
+  if (!alert) return '';
+  const day = alert.isToday ? t('wx.today') : weekdayShort(alert.date, lang) || String(alert.date || '').slice(5);
+  return t(`wx.alert.${alert.kind}`, { day });
+}
+
+/** The "something is coming" mark: a small triangle in amber (warn) or red (danger). Only rendered for those two levels. */
+export function RiskMark({ level, label, testId }) {
+  return (
+    <span role="img" aria-label={label} data-testid={testId} data-level={level} className={`shrink-0 ${RISK[level]}`}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 4l9 16H3z" />
+        <path d="M12 10v4M12 17.5v.01" />
+      </svg>
+    </span>
+  );
+}
+
 /**
- * Compact read-only weather of a project card: sky icon + temperature, and a wind warning ONLY above the risk threshold (30 km/h, shown in
- * mph in the US / UK). Not a button, not focusable: the whole card stays the one tap target. It fades in when the reading lands.
+ * Compact read-only weather of a project card: sky icon + temperature, a wind warning ONLY above the risk threshold (30 km/h, shown in mph in the
+ * US / UK) and a small amber / red triangle ONLY when the 7-day alerts (`wx.alerts`) say warn / danger, even if today is clear. A reading served
+ * from the offline backup (`wx.stale`) is dimmed and says so in its tooltip. Not a button, not focusable: the whole card stays the one tap target.
  */
 export default function WeatherBadge({ wx, regionCode = '' }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   if (!wx) return null;
   const temp = Math.round(wx.temp);
   const wind = wx.windAlert ? windDisplay(wx.wind, regionCode) : null;
   const windText = wind ? t('wx.wind', { speed: wind.value, unit: wind.unit }) : '';
   const skyText = wx.sky ? t('wx.card', { sky: t(`wx.sky.${wx.sky}`), temp }) : t('wx.ok', { temp });
+  const level = wx.alerts?.level === 'warn' || wx.alerts?.level === 'danger' ? wx.alerts.level : null;
+  const riskText = level ? alertText(t, lang, wx.alerts.alerts?.[0]) : '';
+  const staleText = wx.stale ? t('wx.stale') : '';
   return (
-    <span className="wx-in flex shrink-0 flex-col items-end gap-1" data-testid="card-weather" data-sky={wx.sky || ''} data-wind={wind ? 'alert' : 'ok'} title={[skyText, windText].filter(Boolean).join(' · ')}>
-      <span className="flex items-center gap-1.5 text-sm tabular-nums text-neutral-300" role="img" aria-label={skyText} data-testid="card-weather-temp">
-        <SkyIcon sky={wx.sky} night={wx.night} />
-        {temp}°
+    <span
+      className={`wx-in flex shrink-0 flex-col items-end gap-1 ${wx.stale ? 'opacity-70' : ''}`}
+      data-testid="card-weather"
+      data-sky={wx.sky || ''}
+      data-wind={wind ? 'alert' : 'ok'}
+      data-alert={level || 'ok'}
+      data-stale={wx.stale ? 'true' : undefined}
+      title={[skyText, windText, riskText, staleText].filter(Boolean).join(' · ')}
+    >
+      <span className="flex items-center gap-1.5">
+        {level && <RiskMark level={level} label={riskText} testId="card-weather-alert" />}
+        <span className="flex items-center gap-1.5 text-sm tabular-nums text-neutral-300" role="img" aria-label={skyText} data-testid="card-weather-temp">
+          <SkyIcon sky={wx.sky} night={wx.night} />
+          {temp}°
+        </span>
       </span>
       {wind && (
         <span className="flex items-center gap-1 text-xs font-medium tabular-nums text-orange-400" role="img" aria-label={windText} data-testid="card-weather-wind">
