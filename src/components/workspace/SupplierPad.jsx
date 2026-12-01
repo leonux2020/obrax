@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
 import { SUPPLIER_RADIUS_KM, getCurrentCoords, haversineKm, normalizeCoords } from '../../lib/geoDistance.js';
 import { saveUserPrice } from '../../lib/priceFeed.js';
+import { stripTaxFromGross } from '../../lib/postMortem.js';
+import { getRegion } from '../../lib/regions.js';
 import { suggestSuppliers } from '../../lib/suppliers.js';
 import { useSuppliers } from '../../lib/usePrices.js';
 import NumberPad from './NumberPad.jsx';
@@ -16,10 +18,15 @@ import SupplierBar from './SupplierBar.jsx';
  *     and, if the phone gives a GPS fix (permission granted, within the project's radius), the fix replaces them a moment
  *     later. Denied / no GPS: the project's coordinates stay, nothing is asked again and nothing blocks.
  *
+ * Double-tax shield: a price typed here is NET (the quote adds the tax once). When the job has tax (`taxPct` > 0; by default the market's official rate, pass the
+ * project's own rate - 0 when exempt - to be exact) the pad says "Neto (sin IVA)" and offers a one-tap "Quitar IVA" that turns a shelf price into its net.
+ *
  * Mount it with a `key` per target: the supplier choice lives as long as the pad is open.
  */
-export default function SupplierPad({ regionCode, kind, itemId, projectLocation = null, initialSupplier = '', onApply = null, foot = '', onReset = null, onClose, ...pad }) {
+export default function SupplierPad({ regionCode, kind, itemId, projectLocation = null, taxPct = null, initialSupplier = '', onApply = null, foot = '', onReset = null, onClose, ...pad }) {
   const { t } = useI18n();
+  const market = getRegion(regionCode);
+  const rate = typeof taxPct === 'number' && Number.isFinite(taxPct) ? taxPct : Math.round((market?.taxRate ?? 0) * 10000) / 100; // 0.19 -> 19
   const entries = useSuppliers(regionCode);
   const [name, setName] = useState(initialSupplier);
   const nameRef = useRef(initialSupplier);
@@ -65,6 +72,8 @@ export default function SupplierPad({ regionCode, kind, itemId, projectLocation 
     <NumberPad
       {...pad}
       foot={name ? t('ws.supplier.saveAt', { name }) : foot}
+      note={rate > 0 ? t('ws.pad.net') : ''}
+      adjust={rate > 0 ? { label: t('ws.pad.stripTax', { pct: String(rate) }), apply: (v) => stripTaxFromGross(v, rate, market?.currency ?? pad.decimals) } : null}
       top={<SupplierBar suggestions={suggestions} value={name} onSelect={choose} onAdd={choose} />}
       onChange={change}
       onReset={() => {

@@ -108,6 +108,20 @@ export default function PostMortem({ project, parent = null, company, photos, se
               hint={pm.margin === null ? '' : t('pm.margin', { pct: `${num(pm.margin, 1)} %` })}
             />
           </div>
+          {pm.taxReserve > 0 && (
+            <div className="mt-4 space-y-2 tabular-nums">
+              <div data-testid="pm-net-profit" data-value={pm.netProfit}>
+                <p className="text-xs font-semibold text-neutral-400">{t('pm.netProfit')}</p>
+                <p className="mt-0.5 break-words text-2xl font-medium" style={{ color: pm.netProfit < 0 ? LEVEL_COLOR.red : pm.netProfit > 0 ? good : undefined }}>
+                  {money(pm.netProfit)}
+                </p>
+                <p className="mt-0.5 text-xs font-light text-neutral-400">{t('pm.margin', { pct: `${num(pm.netMargin, 1)} %` })}</p>
+              </div>
+              <p data-testid="pm-tax-reserve" data-value={pm.taxReserve} className="text-sm font-light text-neutral-400">
+                {t('pm.taxReserve')}: <b className="font-medium text-neutral-200">{money(pm.taxReserve)}</b>
+              </p>
+            </div>
+          )}
           {pm.pending > 0 && (
             <p className="mt-2 text-xs text-neutral-400" data-testid="pm-pending">
               {t('cash.pending')}: <b className="tabular-nums text-neutral-200">{money(pm.pending)}</b>

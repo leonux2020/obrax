@@ -8,7 +8,7 @@
 //   describeAction - the one readable line of a proposal (the confirmation card), in the language asked
 // 13B: besides adding, an action may EDIT or REMOVE exactly ONE thing (rename a job, change its client / city, remove one expense or one logbook note, complete a reminder).
 // Deleting a project, emptying a list, or touching any field outside a strict white list is not possible: those payloads are not valid actions.
-import { EXPENSE_CATEGORIES, LEDGER_LIMITS, dayOf, normalizeExpenses, normalizeLogbook, withProjectContext } from './ledger.js';
+import { EXPENSE_CATEGORIES, LEDGER_LIMITS, dayOf, normalizeExpenses, normalizeLogbook, parseMoneyNumber, withProjectContext } from './ledger.js';
 import { cleanCityOrRegion, parseDay } from './projects.js';
 import { sanitizePhone, sanitizeText } from './sanitize.js';
 
@@ -58,16 +58,28 @@ export function resolveTargetProject(projects, options) {
 }
 
 // ---- 2. numbers and dates ---------------------------------------------------------------------------------------
-/** "25000", "25.000", "1.250,50", "1,250.50", "25.50" -> a number; anything else (or <= 0, or absurd) -> null. */
-function parseAmount(v) {
+// Spoken multipliers (es / it / en): "12 mil", "12 mila", "12 thousand", "12k" x 1.000; "1,5 millones", "1,5 milioni", "1.5 million" x 1.000.000.
+// One source for the regexes that READ an amount out of a sentence and for the parser that gives it its value.
+const MULTIPLIER_SRC = 'mill[oó]n(?:es)?|milion[ei]|millions?|thousand|mila|mil|k';
+const MULTIPLIER_END = '(?![a-zà-ÿ\\d])'; // "mil" is a multiplier, "milimetros" / "milanesas" are words
+const MILLIONS = /^(?:mill[oó]n(?:es)?|milion[ei]|millions?)$/i;
+
+/**
+ * "25000", "25.000", "1.250,50", "1,250.50", "25.50", "12 mil", "12,5 mil", "1,5 millones", "12k" -> a number; anything else (or <= 0, or absurd) -> null.
+ * The plain figure is read by the ledger's own `parseMoneyNumber` (ONE rule: with both separators the last one is the decimal; a lone separator followed by exactly
+ * three digits after a 1-3 digit head is a THOUSANDS group, so "12,555" and "12.500" are 12555 and 12500; any other lone separator is a decimal).
+ * With a multiplier the figure in front is a quantity of thousands / millions, so a lone separator is always the decimal ("1.500 millones" is 1,5 millones, "12.500 mil" is 12.500: never a thousands-group guess).
+ */
+export function parseAmount(v) {
   let n = null;
   if (typeof v === 'number') n = v;
   else if (typeof v === 'string') {
-    const s = v.replace(/[\s$€£]/g, '');
-    const grouped = s.match(/^(\d{1,3}(?:[.,]\d{3})+)(?:[.,](\d{1,2}))?$/);
-    const plain = s.match(/^(\d+)(?:[.,](\d{1,2}))?$/);
-    const m = grouped || plain;
-    if (m) n = Number(`${m[1].replace(/[.,]/g, '')}${m[2] ? `.${m[2]}` : ''}`);
+    const m = v.replace(/[\s$€£]/g, '').match(new RegExp(`^(\\d[\\d.,]*?)(${MULTIPLIER_SRC})?$`, 'i'));
+    if (m) {
+      const scale = m[2] ? (MILLIONS.test(m[2]) ? 1e6 : 1e3) : 1;
+      const base = m[2] && /^\d+[.,]\d+$/.test(m[1]) ? Number(m[1].replace(',', '.')) : parseMoneyNumber(m[1]);
+      if (base !== null) n = base * scale;
+    }
   }
   if (!Number.isFinite(n) || n <= 0 || n > LEDGER_LIMITS.maxAmount) return null;
   const cents = Math.round(n * 100) / 100;
@@ -204,7 +216,8 @@ const LOG_ACTIVE = re('^\\s*(?:\\bque\\b|\\bche\\b|\\bthat\\b|:|,)\\s*(.+)$');
 
 const EXPENSE_RE = re(`${LEAD}(?:agrega|agregar|a[ñn]ade|registra|registrar|anota|anotar|carga|aggiungi|segna|add|log|record|register)\\s+(?:${ART}\\s+){0,3}(?:gasto|spesa|expense|cost)\\b(.*)$`);
 const CURRENCY = 'pesos?|clp|usd|eur|euros?|d[oó]lares?|dollars?|soles|mxn|ars|brl|pen|cop|uyu';
-const AMOUNT_RE = re(`^\\s*(?:(?:de|di|of|por|for|con)\\s+)?[$€£]?\\s*(\\d[\\d.,]*)(?:\\s*(?:${CURRENCY}))?(?=\\s|$)\\s*(.*)$`);
+const NUMBER_SRC = `\\d[\\d.,]*(?:\\s*(?:${MULTIPLIER_SRC})${MULTIPLIER_END})?`; // a figure and, if said, its multiplier: "12 mil", "1,5 millones", "12k"
+const AMOUNT_RE = re(`^\\s*(?:(?:de|di|of|por|for|con)\\s+)?[$€£]?\\s*(${NUMBER_SRC})(?:\\s*(?:(?:de|di)\\s+)?(?:${CURRENCY}))?(?=\\s|$)\\s*(.*)$`);
 const CONNECTOR_RE = /^(?:en|de|di|per|para|for|on|in|por|[:,])\s+/i;
 const SEPARATOR_SRC = '\\s(?:en|de|del|di|a|in|on|at|para|per|for|of)\\s+';
 
@@ -479,7 +492,7 @@ const LOG_DEL = re(`${LEAD}${DEL_VERB}\\s+${DEL_ART}(${LAST_WORD})?${LOG_PREFIX}
 const SAYS_LEAD = /^\s*(?:que\s+dice|que\s+menciona|che\s+dice|that\s+says|saying|about|sobre|dice)\s+(.+)$/i;
 const SCOPE_LEAD = /^\s*(en|in|nel|nella|nello|at|on|de|del|della|di|of|from|for)\s+(.+)$/i;
 const PLACE_PREP = /^(?:en|in|nel|nella|nello|at|on)$/i;
-const AMOUNT_ONLY = re(`^[$€£]?\\s*(\\d[\\d.,]*)(?:\\s*(?:${CURRENCY}))?$`);
+const AMOUNT_ONLY = re(`^[$€£]?\\s*(${NUMBER_SRC})(?:\\s*(?:(?:de|di)\\s+)?(?:${CURRENCY}))?$`);
 
 /** "de cemento en Casa Silva" / "de Casa Silva" / "que dice lluvia" -> { project?, text } | { abort }. A bare "de <name>" is a job only on an EXACT title ("de cemento" is a word). */
 function scopeAndText(rest, ctx) {

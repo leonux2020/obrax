@@ -4,6 +4,9 @@ import { useI18n } from '../../lib/i18n.jsx';
 import { useSheetSwipe } from '../../lib/useSheetSwipe.js';
 import { padDisplay, padInit, padIsZero, padReduce, padValue } from '../../lib/numpad.js';
 
+// the pad's own reducer plus one more step: `set` puts a computed value on the display (a digit typed after it starts a fresh number)
+const padStep = (state, action) => (action.type === 'set' ? { ...padInit(action.value, state.decimals), fresh: true } : padReduce(state, action));
+
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'dot', '0', 'back'];
 
 /**
@@ -14,16 +17,18 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'dot', '0', 'back'];
  *
  *   title / unit   header line and the small "per m³" caption     foot   the line under the display (where the number goes)
  *   top            optional node above the title (the supplier tags of the price pads)
- *   onEmpty        optional: called when what is typed is not an amount (cleared, or a lone zero)
  *   decimals       0 hides the decimal key                          onReset  optional "Restablecer" button
+ *   note           optional quiet line under the title ("Neto (sin IVA)")
+ *   adjust         optional { label, apply(value) -> number }: a discreet one-tap button (only while an amount is typed) that REPLACES the typed value
+ *                  with apply(value) ("Quitar IVA": shelf price -> net). The new value is applied at once, like any typed one.
  *   onEmpty        optional: called when what is typed is not an amount (cleared, or a lone zero)
  */
-export default function NumberPad({ title, unit = '', value, decimals = 2, max = null, foot = '', top = null, onChange, onEmpty = null, onReset = null, onClose, testId = 'price-numpad' }) {
+export default function NumberPad({ title, unit = '', value, decimals = 2, max = null, foot = '', top = null, note = '', adjust = null, onChange, onEmpty = null, onReset = null, onClose, testId = 'price-numpad' }) {
   const { t, locale } = useI18n();
   useBackLayer(onClose); // the device's Back closes the pad only
   const dialog = useRef(null);
   const swipe = useSheetSwipe(dialog, onClose); // and so does a swipe down (it keeps what is typed, like Done)
-  const [state, dispatch] = useReducer(padReduce, undefined, () => padInit(value, decimals));
+  const [state, dispatch] = useReducer(padStep, undefined, () => padInit(value, decimals));
   const decimal = new Intl.NumberFormat(locale).formatToParts(1.5).find((p) => p.type === 'decimal')?.value ?? '.';
 
   const press = (action) => {
@@ -34,6 +39,14 @@ export default function NumberPad({ title, unit = '', value, decimals = 2, max =
     dispatch(action);
     if (v !== null) onChange(v);
     else onEmpty?.(); // nothing applicable (empty / a lone zero): lets a caller that COMMITS on close know there is no amount
+  };
+
+  const typed = padValue(state);
+  const adjusted = () => {
+    const next = adjust && typed !== null ? adjust.apply(typed) : null;
+    if (!(next > 0) || next === typed || (max !== null && next > max)) return;
+    dispatch({ type: 'set', value: next });
+    onChange(next);
   };
 
   const key = (k) => {
@@ -63,6 +76,11 @@ export default function NumberPad({ title, unit = '', value, decimals = 2, max =
           <p className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-300">{title}</p>
           <p className="text-xs text-neutral-400">{unit}</p>
         </div>
+        {note && (
+          <p data-testid="pad-note" className="text-xs font-light text-neutral-400">
+            {note}
+          </p>
+        )}
         {/* nothing typed yet: the "0" is a dim placeholder; the moment a key is pressed (even a "0") the number turns solid white = visible feedback */}
         <p
           data-testid="pad-display"
@@ -75,6 +93,11 @@ export default function NumberPad({ title, unit = '', value, decimals = 2, max =
           {padDisplay(state, locale)}
         </p>
         <p className="mb-3 min-h-[1rem] text-right text-xs text-neutral-400">{foot}</p>
+        {adjust && typed !== null && (
+          <button type="button" onClick={adjusted} data-testid="pad-adjust" className="mb-2 ml-auto flex min-h-[44px] items-center rounded-full bg-white/5 px-4 text-sm font-normal text-brand/90 transition active:scale-95 active:opacity-70">
+            {adjust.label}
+          </button>
+        )}
         <div className="grid grid-cols-3 gap-2">{KEYS.map(key)}</div>
         <div className={`mt-2 grid gap-2 ${onReset ? 'grid-cols-2' : 'grid-cols-1'}`}>
           {onReset && (
