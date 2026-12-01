@@ -265,31 +265,31 @@ describe('universal back stack: sheets inside the real app', () => {
 
   it('closing a real sheet with the backdrop or a swipe leaves no entry behind (no "Back twice"); there is no x', async () => {
     const back = vi.spyOn(window.history, 'back');
-    await click(q('fab-new')); // the draft project screen (it owns ONE history entry)
-    const entry = window.history.state;
-    expect(entry?.cubraxProject).toBeTruthy();
-    await click(q('draft-save')); // no name yet: the soft naming sheet (a layer) opens
-    expect(q('draft-name-sheet')).not.toBeNull();
+    await click(q('fab-new')); // the quick new-job sheet: a real sheet (one layer)
+    expect(q('new-form')).not.toBeNull();
+    expect(layerDepth()).toBe(1);
     expect(document.querySelector('[data-sheet-close]')).toBeNull();
     await click(q('sheet-backdrop'));
     await flush(30);
     expect(back).toHaveBeenCalledTimes(1);
-    expect(q('draft-name-sheet')).toBeNull();
-    expect(window.history.state?.cubraxProject).toBeTruthy(); // the draft's own entry is still there, nothing extra
-    await click(q('draft-save'));
+    expect(q('new-form')).toBeNull();
+    expect(layerDepth()).toBe(0);
+    await click(q('fab-new'));
     await swipeDown();
     await flush(30);
     expect(back).toHaveBeenCalledTimes(2);
-    expect(q('draft-name-sheet')).toBeNull();
-    expect(window.history.state?.cubraxProject).toBeTruthy();
+    expect(q('new-form')).toBeNull();
+    expect(layerDepth()).toBe(0);
+    expect(window.history.state?.cubraxProject).toBeFalsy(); // nothing was left behind
   });
 
-  it('create flow: "New project" opens the project screen as a draft; saving it keeps it open; Back from it lands on the Dashboard in order', async () => {
+  it('create flow: "New project" opens the quick sheet; creating it opens the job; Back from it lands on the Dashboard in order', async () => {
     await click(q('fab-new'));
-    expect(q('draft-bar')).not.toBeNull();
-    expect(q('new-form')).toBeNull(); // no isolated form any more
+    expect(q('new-form')).not.toBeNull();
+    expect(q('draft-bar')).toBeNull(); // no draft screen any more
     await saveDraftAs('Casa Nueva');
-    expect(q('ws-title')).not.toBeNull(); // the project is saved and open, the draft cleanup did not undo it
+    expect(q('new-form')).toBeNull();
+    expect(q('ws-title')).not.toBeNull(); // the project is created and open
     expect(q('draft-bar')).toBeNull();
     expect(window.history.state?.cubraxProject).toBeTruthy();
     await deviceBack();

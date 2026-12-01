@@ -14,7 +14,7 @@ import { adoptCompany, cleanBudgetModel, cleanCityOrRegion, cleanWorkType, docum
 import { normalizeLocation } from './lib/ledger.js';
 import { HealLocationContext, applyHealedLocation } from './lib/useGeoHealing.js';
 import { detectCurrentRegion, languageFor } from './lib/geo.js';
-import { sanitizeText } from './lib/sanitize.js';
+import { sanitizePhone, sanitizeText } from './lib/sanitize.js';
 import {
   loadSettings,
   saveSettings,
@@ -596,7 +596,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       if (mode !== draft.mode && (mode === 'project' || draft.partidas.length <= 1)) {
         draft = { ...draft, mode, partidas: mode === 'quick' ? (draft.partidas.length ? draft.partidas.slice(0, 1) : [newPartida('slab')]) : draft.partidas, step: mode === 'project' ? 1 : 0 };
       }
-      draft = { ...draft, project: { ...draft.project, name: sanitizeText(f.name, 60).trim(), client: sanitizeText(f.client, 60).trim() } };
+      draft = { ...draft, project: withClientPhone({ ...draft.project, name: sanitizeText(f.name, 60).trim(), client: sanitizeText(f.client, 60).trim() }, f.clientPhone, draft.project.clientPhone) };
       const { workType: _w, budgetModel: _b, ...rest } = p;
       const workType = cleanWorkType(f.workType);
       return syncDates({
@@ -699,6 +699,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     openProject(project.id);
   };
 
+  // `draft.project` with the client phone of the form: sanitized, and the key only exists while there is a phone (`undefined` = the form did not send it: keep what is there)
+  const withClientPhone = (identity, sent, kept) => {
+    const { clientPhone: _old, ...rest } = identity;
+    const phone = sent === undefined ? sanitizePhone(kept).trim() : sanitizePhone(sent).trim();
+    return phone ? { ...rest, clientPhone: phone } : rest;
+  };
+
   const editProject = (project, fields) => {
     const { workType: _previousType, ...rest } = project; // the budget model is chosen once (it sets the mode, so it stays); the type of work may be corrected any time
     const workType = cleanWorkType(fields.workType);
@@ -715,7 +722,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         // the market of the job (flag, currency, tax, prices) follows the country picked in its settings; the app language does not move
         ...(REGIONS[fields.regionCode] ? withMarket(project.draft, fields.regionCode) : project.draft),
         frozen: fields.unfreeze ? null : project.draft.frozen,
-        project: { ...project.draft.project, name: sanitizeText(fields.name, 60).trim(), client: sanitizeText(fields.client, 60).trim() }, // the rest (clientPhone) is kept
+        project: withClientPhone({ ...project.draft.project, name: sanitizeText(fields.name, 60).trim(), client: sanitizeText(fields.client, 60).trim() }, fields.clientPhone, project.draft.project.clientPhone), // an empty phone removes the key
       },
     })); // the Cronograma, when it has dates, owns the project's two dates
     if (REGIONS[fields.regionCode] && fields.regionCode !== project.draft.regionCode && !quoteLock(project.draft)) pushToast({ key: 'ws.market.done', tone: 'ok' });
@@ -783,8 +790,44 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       setPaywall('projects');
       return;
     }
-    startDraft(); // no isolated form: the project screen opens at once, as a draft / simulation
-  }, [projects, pro, startDraft]);
+    setSheet({ type: 'new' }); // the quick Geo-First sheet (name + place): NOTHING is stored until "Crear proyecto"
+  }, [projects, pro]);
+
+  // The last place used: the newest job that has a city or a point (its market comes with it). It feeds the one-tap chip of the new-job sheet.
+  const lastPlace = useMemo(() => {
+    let best = null;
+    for (const p of projects ?? []) {
+      const cityOrRegion = cleanCityOrRegion(p.cityOrRegion || p.location?.label);
+      if (cityOrRegion && (!best || p.createdAt > best.createdAt)) best = { createdAt: p.createdAt, cityOrRegion, location: p.location ?? null, regionCode: p.draft?.regionCode };
+    }
+    return best && { cityOrRegion: best.cityOrRegion, location: best.location, regionCode: best.regionCode };
+  }, [projects]);
+
+  // "Crear proyecto" of the quick sheet: the whole job is born at once (place, client, phone, model, type, dates, market) and its workspace opens, ready.
+  // A hand-typed city (no point) is enough: the weather already reads the city and the silent healing saves the point later.
+  const createProject = useCallback(
+    (f) => {
+      if (projectLimitReached(projectsRef.current?.length ?? 0, pro)) {
+        setSheet(null);
+        setPaywall('projects');
+        return;
+      }
+      const name = sanitizeText(f.name, 60).trim();
+      const location = normalizeLocation(f.location);
+      const cityOrRegion = cleanCityOrRegion(f.cityOrRegion) || location?.label || '';
+      if (!name || !cityOrRegion) return; // the sheet blocks it too: no job without a name and a place
+      const regionCode = [f.regionCode, detectCurrentRegion(), settings.region].find((c) => REGIONS[c]);
+      const model = cleanBudgetModel(f.budgetModel);
+      const created = newProject({ company, logo, mode: 'project', budgetModel: model, workType: f.workType, regionCode, name, client: f.client, startDate: f.startDate, endDate: f.endDate, location, cityOrRegion });
+      const clientPhone = sanitizePhone(f.clientPhone).trim();
+      const project = { ...created, draft: { ...created.draft, step: created.draft.mode === 'project' ? 1 : 0, project: { ...created.draft.project, ...(clientPhone ? { clientPhone } : {}) } } };
+      commit(syncDates(project));
+      setSheet(null);
+      setTab('projects');
+      openProject(project.id);
+    },
+    [commit, openProject, company, logo, pro, settings.region]
+  );
 
   const openPaywall = useCallback((feature = 'promo') => {
     setSheet(null);
@@ -1380,7 +1423,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
               openId={active?.id ?? null}
               tab={shownTab}
               viewKey={active ? `p:${active.id}:${fromAccounting ? 'a' : 't'}` : draftProject ? `d:${draftProject.id}` : `tab:${shownTab}`}
-              locked={Boolean(draftProject)}
+              locked={Boolean(draftProject) || sheet?.type === 'new'}
               onProjects={() => goTab('projects')}
               onAccounting={() => goTab('accounting')}
               onSettings={() => goTab('settings')}
@@ -1404,6 +1447,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
           )}
           </HealLocationContext.Provider>
 
+          {sheet?.type === 'new' && <ProjectSheet requirePlace lastPlace={lastPlace} defaultRegion={settings.region} onSave={createProject} onClose={() => setSheet(null)} />}
           {sheet?.type === 'editDraft' && draftProject && <ProjectSheet project={draftProject} draftMode onSave={applyDraftFields} onClose={() => setSheet(null)} />}
           {editing && (
             <ProjectSheet project={editing} onSave={(f) => editProject(editing, f)} onDelete={() => deleteProject(editing.id)} onClose={() => setSheet(null)} />

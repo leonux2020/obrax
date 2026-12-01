@@ -225,19 +225,19 @@ const seed = async () => {
   for (const r of await receiptQueue.list()) await receiptQueue.remove(r.id);
 };
 
-describe('3. new project: the closing button (draft bar)', () => {
-  it('"New project" opens the project screen as a draft that ends with a big solid OLED button "Guardar proyecto"; tapping it (named) lands in the living project', async () => {
+describe('3. new project: the closing button (quick sheet)', () => {
+  it('"New project" opens the quick sheet that ends with a big solid OLED button "Crear proyecto"; tapping it (named, with its place) lands in the living project', async () => {
     await seed();
     await mountApp();
     await click(q('fab-new'));
-    expect(q('new-form')).toBeNull(); // no isolated form
-    const button = q('draft-save');
-    expect(button.textContent).toBe('Guardar proyecto');
+    expect(q('draft-bar')).toBeNull(); // no draft screen
+    const button = q('project-save');
+    expect(button.textContent).toContain('Crear proyecto');
     expect(button.className).toContain('bg-brand'); // solid, inverted CTA: green fill, black lettering, no outline
     expect(button.className).toContain('text-black');
     expect(button.className).not.toMatch(/\bborder/);
-    expect(button.className).toContain('min-h-[56px]');
-    expect(q('draft-bar').contains(button)).toBe(true);
+    expect(button.className).toContain('min-h-[64px]');
+    expect(q('new-form').contains(button)).toBe(true);
     await saveDraftAs('Casa Soto');
     expect(q('project-workspace')).not.toBeNull();
     expect(q('ws-title').textContent).toBe('Casa Soto');

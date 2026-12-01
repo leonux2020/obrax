@@ -236,7 +236,7 @@ describe('useGeoHealing: onHealLocation once per job', () => {
   });
   it('App.jsx keeps clientPhone when the name / client are edited', () => {
     const app = read('src/App.jsx');
-    expect(app).toContain('project: { ...project.draft.project, name:');
-    expect(app).toContain('project: { ...draft.project, name:');
+    expect(app).toContain('withClientPhone({ ...project.draft.project, name:');
+    expect(app).toContain('withClientPhone({ ...draft.project, name:');
   });
 });

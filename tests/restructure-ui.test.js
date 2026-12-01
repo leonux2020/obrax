@@ -255,8 +255,8 @@ describe('New project sheet: agile form, no money', () => {
     const doc = document;
     const text = [...doc.querySelectorAll('[role="dialog"] input[type="text"]')];
     await type(text[0], 'Casa Lo Barnechea');
-    await type(text[1], 'María');
-    expect(text).toHaveLength(4); // name, client, the country / market combobox, "Ciudad o Región de la Obra"
+    await type(doc.querySelector('[data-testid="project-client"]'), 'María'); // the client lives in the optional accordion now (the place is the 2nd field)
+    expect(text).toHaveLength(4); // name, "Ciudad o Región de la Obra", client, the country / market combobox
     await click(doc.querySelector('[data-testid="budget-detailed"]'));
     expect(doc.querySelector('[data-testid="budget-detailed"]').getAttribute('aria-checked')).toBe('true');
     await click(doc.querySelector('[data-testid="project-city-locate"]'));

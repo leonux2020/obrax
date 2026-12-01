@@ -92,22 +92,28 @@ export function createHost(App, props = {}) {
 }
 
 /**
- * "Nuevo proyecto" opens the project screen on a DRAFT (nothing stored). This is what a thumb does to make it real: tap "Nuevo", type the name in the
- * header, tap "Guardar proyecto". A name is optional: without one the soft naming sheet appears and `name` is typed there. The paywall (free limit)
- * leaves the draft unopened and the function returns false.
+ * "Nuevo proyecto" opens the quick Geo-First sheet (name + place; nothing is stored until "Crear proyecto"). This is what a thumb does to make a job real: tap "Nuevo",
+ * type the name, type the city by hand (no network needed: a typed city is a valid place), tap "Crear proyecto". The paywall (free limit) leaves the sheet unopened and the
+ * function returns false. The job opens in its workspace.
  */
-export async function createProjectViaDraft(name = 'Obra') {
+export async function createProjectViaDraft(name = 'Obra', city = 'Santiago') {
   await click(q('fab-new'));
-  if (!q('draft-bar')) return false;
-  await setNative(q('ws-draft-name'), name);
-  await click(q('draft-save'));
+  if (!q('new-form')) return false;
+  await fillNewJob(name, city);
+  await click(q('project-save'));
   await flush(60);
   return true;
 }
 
-// The draft that is already open (fab-new clicked): name it in the header and save it for good.
-export async function saveDraftAs(name = 'Obra') {
-  await setNative(q('ws-draft-name'), name);
-  await click(q('draft-save'));
+// The two fields of the quick sheet (which is already open: fab-new clicked): the name and the place.
+export async function fillNewJob(name = 'Obra', city = 'Santiago') {
+  await setNative(q('project-name'), name);
+  await setNative(q('project-city'), city);
+}
+
+// The quick sheet that is already open: fill it and create the job for good.
+export async function saveDraftAs(name = 'Obra', city = 'Santiago') {
+  await fillNewJob(name, city);
+  await click(q('project-save'));
   await flush(60);
 }

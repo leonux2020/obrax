@@ -165,10 +165,9 @@ describe('App: the interface and the new projects follow the device', () => {
     expect(document.documentElement.lang).toBe('it');
     expect(JSON.parse(localStorage.getItem('cp.settings.v1'))).toEqual({ region: 'CL', lang: 'it' }); // not locked: it keeps following the device
     await click(q('fab-new'));
-    await click(q('ws-edit')); // the draft's details (the same sheet as editing): the market already starts where the phone is
+    await click(q('project-more-toggle')); // the optional details of the new-job sheet hold the market: it already starts where the phone is
     expect(document.querySelector('[data-testid="project-market"] input').value).toBe('🇮🇹 Italia');
-    await click(q('project-save'));
-    await saveDraftAs('Casa Rossi');
+    await saveDraftAs('Casa Rossi', 'Roma');
     await flush(400);
     const [project] = await projectStore.load();
     expect(project.draft.regionCode).toBe('IT');

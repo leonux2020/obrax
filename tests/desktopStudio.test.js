@@ -560,10 +560,10 @@ describe('App: phone interface under 1024 px, CUBRAX Studio from 1024 px, live',
     expect(item.isConnected ? item.getAttribute('aria-current') : 'page').toBe('page');
   });
 
-  it('desktop: a new draft locks the side menu until it is saved or left', async () => {
+  it('desktop: a new job (its quick sheet) locks the side menu until it is created or left', async () => {
     await setViewport(DESKTOP);
     await click(q('side-new'));
-    expect(q('draft-bar')).not.toBeNull();
+    expect(q('new-form')).not.toBeNull();
     expect(q('side-settings').disabled).toBe(true);
     expect(q('side-new').disabled).toBe(true);
   });
