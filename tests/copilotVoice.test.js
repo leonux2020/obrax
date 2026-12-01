@@ -468,7 +468,9 @@ describe('AgentChat: voice on / off, tone and accent, silence', () => {
 describe('wiring and i18n', () => {
   it('App.jsx passes the tone getter; the chat reuses detectQuestionLang / COPILOT_TONES and the voice helpers', () => {
     expect(src('src/App.jsx')).toMatch(/tone: \(\) => loadVoicePrefs\(\)\.tone/);
-    expect(src('src/App.jsx')).toMatch(/import \{[^}]*loadVoicePrefs[^}]*\} from '\.\/lib\/copilotVoice\.js'/);
+    // 17D: the engine (and so copilotVoice.js, which pulls copilot.js) is loaded on the first question, not at the start: the same helper, now from a dynamic import
+    expect(src('src/App.jsx')).toMatch(/\{ loadVoicePrefs \}\]\) =>/);
+    expect(src('src/App.jsx')).toContain("import('./lib/copilotVoice.js')");
     const chat = src('src/components/AgentChat.jsx');
     expect(chat).toMatch(/detectQuestionLang/);
     expect(chat).toMatch(/COPILOT_TONES/);

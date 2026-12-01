@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { diffPhotos, emptySlots } from './lib/photos.js';
 import { migrateLegacyPhotos, photoStoreFor } from './lib/photoStore.js';
 import { notePhotosFor, readNotePhotos } from './lib/notePhotos.js';
@@ -48,7 +48,6 @@ import RegionSelect from './components/RegionSelect.jsx';
 import Login from './components/Login.jsx';
 import Header from './components/Header.jsx';
 import ProjectWorkspace from './components/ProjectWorkspace.jsx';
-import PostMortem from './components/PostMortem.jsx';
 import { useHistoryBack } from './lib/useHistoryBack.js';
 import ToastHost from './components/workspace/ToastHost.jsx';
 import { isStandalone } from './pwa/installPrompt.js';
@@ -65,20 +64,14 @@ import { isHealed } from './lib/capsule.js';
 import { addExpenses, registerBackgroundSync } from './lib/receiptSync.js';
 import { dropDuplicateExpenses } from './lib/receipt.js';
 import { useReceiptSync } from './lib/useReceiptSync.js';
-import GlobalAccounting from './components/GlobalAccounting.jsx';
 import AppShell from './components/AppShell.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import DesktopLayout from './components/DesktopLayout.jsx';
-import AgentChat, { CopilotActionsContext } from './components/AgentChat.jsx';
+import { CopilotActionsContext } from './components/copilotActionsContext.js';
 import { CopilotDockContext } from './components/workspace/Dock.jsx';
 import { useIsDesktop } from './lib/useIsDesktop.js';
-import { createGeminiCopilot } from './lib/copilot.js';
-import { loadVoicePrefs } from './lib/copilotVoice.js';
-import { applyCopilotAction, revertCopilotAction } from './lib/copilotActions.js';
-import { buildCopilotContext } from './lib/copilotContext.js';
 import ProjectSheet from './components/ProjectSheet.jsx';
-import SettingsView from './components/SettingsView.jsx';
 import { clearOAuthResult, clearSignInResult, connectDrive, peekOAuthResult, peekSignInResult } from './lib/oauthCallback.js';
 import { BackupStatusContext } from './lib/backupStatus.jsx';
 import { EcoContext, useEcoBattery } from './lib/useEcoMode.jsx';
@@ -87,6 +80,30 @@ import SplashScreen from './components/SplashScreen.jsx';
 import ProfileSetup from './components/ProfileSetup.jsx';
 import ProPaywall from './components/ProPaywall.jsx';
 import RestorePrompt from './components/RestorePrompt.jsx';
+
+// ---- the first bundle stays small: the views nobody needs to paint the home screen are separate chunks (Vite splits them, the service worker precaches every one) ----
+// Ajustes, Contabilidad, the Post-Mortem of a finished job and the Copilot (chat + engine) arrive when they are opened; the fallback is a black block, never a white flash.
+const loadGlobalAccounting = () => import('./components/GlobalAccounting.jsx');
+const loadPostMortem = () => import('./components/PostMortem.jsx');
+const loadSettingsView = () => import('./components/SettingsView.jsx');
+// the actions engine is loaded WITH the chat (a card can only exist once the chat has been asked something); the confirmation reads it synchronously from here
+let copilotActionsModule = null;
+const loadCopilotActions = () => import('./lib/copilotActions.js').then((m) => (copilotActionsModule = m));
+const loadAgentChat = () => Promise.all([import('./components/AgentChat.jsx'), loadCopilotActions()]).then(([chat]) => chat);
+const GlobalAccounting = lazy(loadGlobalAccounting);
+const PostMortem = lazy(loadPostMortem);
+const SettingsView = lazy(loadSettingsView);
+const AgentChat = lazy(loadAgentChat);
+// Once the home screen is painted the other views are brought in the background (the browser caches the chunks and the service worker already holds them), so opening a tab
+// is instant and works offline: the bundle that blocks the start is small, and nobody waits for a chunk on a tap. Each import() is cached by the module system: no double download.
+const preloadViews = () => {
+  for (const load of [loadSettingsView, loadGlobalAccounting, loadAgentChat, loadPostMortem]) load().catch(() => {}); // offline without the chunk: the lazy view tries again when it is opened
+};
+
+/** What a lazy view shows while its chunk arrives: pure black, same height as the screen, nothing to blink. */
+function LazyFallback() {
+  return <div data-testid="lazy-fallback" aria-busy="true" className="min-h-[100dvh] bg-black" />;
+}
 
 /** A project write never fails in silence: the store reports its own fallback to memory; a rejection (nothing left to write to) is reported through this. */
 const reportStoreFailure = (err) => projectStore.reportDegraded(err);
@@ -1262,12 +1279,23 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const copilotScope = useRef(null);
   const [reminders, setReminders] = useState(loadReminders); // the Copilot's reminders (localStorage 'cubrax.reminders')
   copilotScope.current = { projects, reminders, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
-  const copilotReply = useMemo(
-    () => createGeminiCopilot({ getContext: () => buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects, reminders: copilotScope.current.reminders } : { project: null, projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [] }),
-      getActionScope: () => ({ projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [], activeProjectId: copilotScope.current?.active?.id ?? null, project: copilotScope.current?.active ?? null }),
-      tone: () => loadVoicePrefs().tone, voiceMode: () => loadVoicePrefs().voiceEnabled }),
-    []
-  );
+  // The engine (Gemini + the local brains) is built on the FIRST question, from chunks loaded then: nothing of it weighs on the start of the app.
+  const copilotReply = useMemo(() => {
+    let engine = null;
+    const build = () =>
+      Promise.all([import('./lib/copilot.js'), import('./lib/copilotContext.js'), import('./lib/copilotVoice.js'), loadCopilotActions()]).then(([copilot, context, { loadVoicePrefs }]) =>
+        copilot.createGeminiCopilot({ getContext: () => context.buildCopilotContext(copilotScope.current ?? {}), getLocalScope: () => (copilotScope.current?.active ? { project: copilotScope.current.active, projects: copilotScope.current.projects, reminders: copilotScope.current.reminders } : { project: null, projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [] }),
+          getActionScope: () => ({ projects: copilotScope.current?.projects ?? [], reminders: copilotScope.current?.reminders ?? [], activeProjectId: copilotScope.current?.active?.id ?? null, project: copilotScope.current?.active ?? null }),
+          tone: () => loadVoicePrefs().tone, voiceMode: () => loadVoicePrefs().voiceEnabled })
+      );
+    return async (text, options) => {
+      if (!engine) engine = build().catch((err) => { engine = null; throw err; }); // a failed download is tried again on the next question
+      return (await engine)(text, options);
+    };
+  }, []);
+  useEffect(() => {
+    preloadViews(); // after the first paint
+  }, []);
   // The Copilot only PROPOSES; these two are what the confirmation card calls. The real engine does the work (immutable), the result goes through the same setters as any
   // edit (projects: stamped + saved + synced; reminders: localStorage), and the token it returns is what "Deshacer" hands back.
   const commitCopilot = useCallback(
@@ -1285,8 +1313,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const onApplyAction = useCallback(
     (action, { lang } = {}) => {
       const live = copilotScope.current;
-      if (!live?.projects) return { ok: false, reason: 'loading' }; // the projects are still loading from IndexedDB
-      const out = applyCopilotAction({ projects: live.projects, reminders: live.reminders }, action, { now: Date.now(), activeProjectId: live.active?.id ?? null, lang });
+      if (!live?.projects || !copilotActionsModule) return { ok: false, reason: 'loading' }; // the projects are still loading from IndexedDB (or the engine of the actions, which is loaded with the chat)
+      const out = copilotActionsModule.applyCopilotAction({ projects: live.projects, reminders: live.reminders }, action, { now: Date.now(), activeProjectId: live.active?.id ?? null, lang });
       if (out.ok) commitCopilot(out);
       return out;
     },
@@ -1295,8 +1323,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const onRevertAction = useCallback(
     (undoToken, { lang } = {}) => {
       const live = copilotScope.current;
-      if (!live?.projects) return { ok: false, reason: 'loading' };
-      const out = revertCopilotAction({ projects: live.projects, reminders: live.reminders }, undoToken, { lang });
+      if (!live?.projects || !copilotActionsModule) return { ok: false, reason: 'loading' };
+      const out = copilotActionsModule.revertCopilotAction({ projects: live.projects, reminders: live.reminders }, undoToken, { lang });
       if (out.ok) commitCopilot(out);
       return out;
     },
@@ -1317,17 +1345,19 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     />
   ) : active ? (
     isClosed(active) ? (
-      <PostMortem
-        key={active.id}
-        project={active}
-        parent={active.parentId ? projects.find((p) => p.id === active.parentId) ?? null : null}
-        company={projectCompany(active, company)}
-        photos={photos}
-        setDraft={setDraft}
-        onReopen={() => commit({ ...active, closedAt: 0, updatedAt: Date.now() })}
-        onExtend={() => createExtension(active)}
-        onSendSheet={submitProjectSheet}
-      />
+      <Suspense fallback={<LazyFallback />}>
+        <PostMortem
+          key={active.id}
+          project={active}
+          parent={active.parentId ? projects.find((p) => p.id === active.parentId) ?? null : null}
+          company={projectCompany(active, company)}
+          photos={photos}
+          setDraft={setDraft}
+          onReopen={() => commit({ ...active, closedAt: 0, updatedAt: Date.now() })}
+          onExtend={() => createExtension(active)}
+          onSendSheet={submitProjectSheet}
+        />
+      </Suspense>
     ) : (
       <ProjectWorkspace
         key={active.id}
@@ -1366,34 +1396,40 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       sandbox={{ onSave: saveDraft, onDiscard: discardDraft, onKeep: () => setLeaveAsk(false), leaveAsk }}
     />
   ) : tab === 'settings' ? (
-    <SettingsView
-      user={user}
-      company={company}
-      logo={logo}
-      regionCode={settings.region}
-      pwa={pwa}
-      drive={meta.drive}
-      onDriveChange={changeDrive}
-      onConnect={connectAndBackup}
-      onSaveProfile={async (data) => {
-        await saveProfile(data); // stays on Ajustes: email / phone / logo land in localStorage + IndexedDB and the PDFs
-      }}
-      onSignIn={signIn}
-      onChangeLang={changeLang}
-      onConfirmRegion={(code) => confirmRegion(code)}
-      onChangeRegion={() => setPickingRegion(true)}
-      backup={{ configured: googleConfigured, configStatus: GOOGLE_CONFIG_STATUS, enabled: backupOn, linked: driveLinked, held: Boolean(backup.held), state: backup }}
-      onLogout={logout}
-      onSwitchAccount={switchGoogleAccount}
-      projects={projects}
-    />
+    <Suspense fallback={<LazyFallback />}>
+      <SettingsView
+        user={user}
+        company={company}
+        logo={logo}
+        regionCode={settings.region}
+        pwa={pwa}
+        drive={meta.drive}
+        onDriveChange={changeDrive}
+        onConnect={connectAndBackup}
+        onSaveProfile={async (data) => {
+          await saveProfile(data); // stays on Ajustes: email / phone / logo land in localStorage + IndexedDB and the PDFs
+        }}
+        onSignIn={signIn}
+        onChangeLang={changeLang}
+        onConfirmRegion={(code) => confirmRegion(code)}
+        onChangeRegion={() => setPickingRegion(true)}
+        backup={{ configured: googleConfigured, configStatus: GOOGLE_CONFIG_STATUS, enabled: backupOn, linked: driveLinked, held: Boolean(backup.held), state: backup }}
+        onLogout={logout}
+        onSwitchAccount={switchGoogleAccount}
+        projects={projects}
+      />
+    </Suspense>
   ) : shownTab === 'copilot' ? (
     // phone: the same chat and the same agent as the desktop column, as a screen between the top bar and the bottom navigation (the bar is ~4.5 rem + safe area)
     <main data-testid="copilot-screen" className="flex h-[calc(100dvh-4.5rem-max(0.5rem,env(safe-area-inset-bottom)))] flex-col bg-black">
-      <AgentChat reply={copilotReply} scope={scopeName} className="flex-1" />
+      <Suspense fallback={<div aria-busy="true" className="flex-1 bg-black" />}>
+        <AgentChat reply={copilotReply} scope={scopeName} className="flex-1" />
+      </Suspense>
     </main>
   ) : tab === 'accounting' ? (
-    <GlobalAccounting projects={projects} onOpenProject={openProject} onExportGlobal={submitGlobalRendition} />
+    <Suspense fallback={<LazyFallback />}>
+      <GlobalAccounting projects={projects} onOpenProject={openProject} onExportGlobal={submitGlobalRendition} />
+    </Suspense>
   ) : (
     <Dashboard projects={projects} receiptRows={receipts.rows} tab={dashTab} onTab={setDashTab} onNew={requestNewProject} onOpen={openProject} onPro={() => openPaywall('promo')} />
   );
@@ -1457,7 +1493,9 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
               {copilotOverProject && (
                 // over the project, which stays mounted (same state, same scroll); above its dock
                 <div data-testid="copilot-over-project" className="fixed inset-0 z-[60] flex flex-col bg-black">
-                  <AgentChat reply={copilotReply} scope={scopeName} onClose={() => setCopilotOpen(false)} className="flex-1" />
+                  <Suspense fallback={<div aria-busy="true" className="flex-1 bg-black" />}>
+                    <AgentChat reply={copilotReply} scope={scopeName} onClose={() => setCopilotOpen(false)} className="flex-1" />
+                  </Suspense>
                 </div>
               )}
               {showNav && <BottomNav active={navActive} onProjects={() => setTab('projects')} onAccounting={() => setTab('accounting')} onCopilot={() => setTab('copilot')} onSettings={() => setTab('settings')} />}

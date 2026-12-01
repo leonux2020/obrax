@@ -1,5 +1,6 @@
-import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
+import { CopilotActionsContext } from './copilotActionsContext.js';
 import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang, hideActionTag, normalizeReply } from '../lib/copilot.js';
 import { sanitizeTelHref } from '../lib/copilotContacts.js';
 import { EDIT_ACTION_TYPES, spokenProposal, voiceVerdict } from '../lib/copilotActions.js';
@@ -82,7 +83,7 @@ const ACCENT_NAME = { 'es-ES': 'Español (España)', 'es-CL': 'Español (Chile)'
  * `onApplyAction` there is no card, only the text.
  */
 /** The executors of a proposal ({ onApplyAction, onRevertAction }) given by the app to EVERY chat it draws (the desktop column included); props win over it. */
-export const CopilotActionsContext = createContext(null);
+export { CopilotActionsContext }; // defined in copilotActionsContext.js (the app imports it from there, so it does not need this heavy module at start)
 const STATUS_KEY = { applied: 'done', cancelled: 'cancelled', undone: 'undone', failed: 'failed' };
 
 export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage, onApplyAction: applyProp = null, onRevertAction: revertProp = null }) {

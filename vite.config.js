@@ -17,6 +17,16 @@ export default defineConfig(({ mode }) => ({
     cssMinify: true,
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        // The two heaviest, most STABLE parts of the app get their own files: the translations (~500 KB of text) and React itself. They change far less than the
+        // screens, so the browser / service worker keep them across updates and the entry chunk only re-downloads the code that really changed.
+        manualChunks(id) {
+          if (/[\\/]src[\\/]lib[\\/]dict(_[^\\/]+|\d*)\.js$/.test(id)) return 'dictionaries';
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react-vendor';
+        },
+      },
+    },
   },
   // Fixed dev port so the Google OAuth "Authorized JavaScript origin" (http://localhost:3000) always matches.
   server: { port: 3000, strictPort: true },

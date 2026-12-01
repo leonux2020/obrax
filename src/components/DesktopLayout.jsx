@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
 import { isClosed, projectClient, projectTitle, sortProjects } from '../lib/projects.js';
 import { Wordmark } from './ui.jsx';
-import AgentChat from './AgentChat.jsx';
 import { AccountingIcon, ProjectsIcon, SettingsIcon } from './BottomNav.jsx';
+
+// the Copilot is a separate chunk: the desktop frame paints at once and the chat arrives right after (the column keeps its place, empty on the card's own tone, meanwhile)
+const AgentChat = lazy(() => import('./AgentChat.jsx'));
 
 const Chevron = ({ flip = false }) => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-outline-icon="true" data-icon="chevron" style={flip ? { transform: 'scaleX(-1)' } : undefined}>
@@ -157,7 +159,9 @@ export default function DesktopLayout({ projects = [], openId = null, tab = 'pro
           </button>
         </div>
         {/* always mounted: folding the panel keeps the conversation */}
-        <AgentChat reply={copilotReply} scope={copilotScope} className={copilotOpen ? 'flex-1' : 'hidden'} />
+        <Suspense fallback={<div aria-busy="true" className={copilotOpen ? 'flex-1' : 'hidden'} />}>
+          <AgentChat reply={copilotReply} scope={copilotScope} className={copilotOpen ? 'flex-1' : 'hidden'} />
+        </Suspense>
       </aside>
     </div>
   );

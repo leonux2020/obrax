@@ -3,7 +3,7 @@ import { useI18n } from '../../lib/i18n.jsx';
 import { MACHINE_IDS } from '../../lib/machinery.js';
 import { withCapsuleRent } from '../../lib/capsule.js';
 import { flushUserPrices } from '../../lib/priceFeed.js';
-import { partidaMachines, priceCaption, setMachineOn } from '../../lib/workspaceModel.js';
+import { padTaxPct, partidaMachines, priceCaption, setMachineOn } from '../../lib/workspaceModel.js';
 import LockedZone from './LockedZone.jsx';
 import Collapsible from './Collapsible.jsx';
 import SupplierPad from './SupplierPad.jsx';
@@ -87,6 +87,7 @@ export default function PartidaMachinery({ draft, result, index, regionCode, pro
           kind="rent"
           itemId={target.id}
           projectLocation={projectLocation}
+          taxPct={padTaxPct({ draft })} // the job's own rate (reduced / exempt too), never the market's
           initialSupplier={target.supplier?.supplierName ?? ''}
           testId="rent-pad"
           title={t('ws.rent.pad', { name: t(`mach.${target.id}`) })}
