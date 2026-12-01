@@ -212,11 +212,11 @@ describe('alerts: budget + health + CACHED weather + overdue reminders, 2-3 spok
     expect(spoken(ask('how is the weather', { project: CALMA, projects: [CALMA], weatherStorage: s3 }))).toBe('Watch out for strong wind tomorrow at Casa Calma.');
   });
 
-  it('a weather question with a calm forecast says so; with nothing saved it says that (never an invented forecast)', async () => {
+  it('a weather question with a calm forecast gives its temperatures; with nothing saved it says that (never an invented forecast)', async () => {
     const storage = memory();
     await seedWeather(CALMA, storage);
-    expect(spoken(ask('cómo viene el clima', { project: CALMA, projects: [CALMA], weatherStorage: storage }))).toBe('El clima se ve tranquilo en los próximos días.');
-    expect(spoken(ask('how is the weather', { project: CALMA, projects: [CALMA], weatherStorage: storage }))).toBe('The weather looks calm for the next few days.');
+    expect(spoken(ask('cómo viene el clima', { project: CALMA, projects: [CALMA], weatherStorage: storage }))).toBe('En Casa Calma, hoy mínima de 12 y máxima de 22 grados; en los próximos 7 días, entre 12 y 22 grados.'); // 14D: a calm week speaks its temperatures
+    expect(spoken(ask('how is the weather', { project: CALMA, projects: [CALMA], weatherStorage: storage }))).toBe('At Casa Calma, today the low is 12 and the high 22 degrees; over the next 7 days, between 12 and 22 degrees.');
     expect(spoken(ask('cómo viene el clima', { project: CALMA, projects: [CALMA], weatherStorage: memory() }))).toBe('Todavía no tengo el clima guardado; ábrelo con conexión para verlo.');
     expect(spoken(ask('meteo', { project: CALMA, projects: [CALMA], weatherStorage: memory() }))).toBe('Non ho ancora il meteo salvato; aprilo con la connessione per vederlo.');
   });

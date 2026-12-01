@@ -10,7 +10,7 @@
 import { DICT } from './dict.js';
 import { baseOf } from './fx.js';
 import { advancesByWorker, cashSummary, dayOf, expensesByCategory, liquidity, supplierTotals } from './ledger.js';
-import { isClosed, projectClient, projectTitle } from './projects.js';
+import { isClosed, projectClient, projectPlaceLabel, projectTitle } from './projects.js';
 import { projectQuote } from './projectTotals.js';
 import { getRegion } from './regions.js';
 
@@ -68,6 +68,7 @@ function portfolioLine(project, now) {
     name: clip(projectTitle(project), CONTEXT_LIMITS.text) || '(sin nombre)',
     client: clip(projectClient(project), CONTEXT_LIMITS.text),
     status: statusOf(project, false),
+    city: isClosed(project) ? '' : clip(projectPlaceLabel(project), CONTEXT_LIMITS.text), // where each ACTIVE job is: the model never says a saved city is missing
     currency: region?.currency,
     budget,
     collected,
@@ -112,7 +113,7 @@ function projectDetail(project, { draft = false, now, limits }) {
     name: clip(projectTitle(project), limits.text) || '(sin nombre)',
     client: clip(projectClient(project), limits.text),
     status: statusOf(project, draft),
-    city: clip(project.cityOrRegion, limits.text),
+    city: clip(project.cityOrRegion, limits.text) || clip(projectPlaceLabel(project), limits.text),
     start: project.startDate,
     end: project.endDate,
     budgetModel: project.budgetModel,

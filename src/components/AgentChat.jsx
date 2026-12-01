@@ -85,6 +85,24 @@ const ACCENT_NAME = { 'es-ES': 'Español (España)', 'es-CL': 'Español (Chile)'
 export const CopilotActionsContext = createContext(null);
 const STATUS_KEY = { applied: 'done', cancelled: 'cancelled', undone: 'undone', failed: 'failed' };
 
+// Hands-free: a clear "yes" / "no" (es / it / en) said while the last answer holds a pending card is the tap of Confirmar / Cancelar. Only a whole, short phrase of these words counts.
+const YES_WORDS = new Set(['confirmo', 'confirma', 'confirmar', 'confermo', 'conferma', 'confirm', 'si', 'dale', 'ok', 'okay', 'yes', 'deacuerdo', 'vale', 'perfecto']);
+const NO_WORDS = new Set(['no', 'cancela', 'cancelar', 'annulla', 'cancel']);
+/** 'yes' | 'no' | null for what the user said ("Sí.", "de acuerdo", "Cancelar!"). Mixed or longer phrases are null (an ordinary question). */
+function voiceVerdict(text) {
+  const words = String(text ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/de acuerdo/g, 'deacuerdo')
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length || words.length > 3) return null;
+  if (words.every((w) => YES_WORDS.has(w))) return 'yes';
+  return words.every((w) => NO_WORDS.has(w)) ? 'no' : null;
+}
+
 export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage, onApplyAction: applyProp = null, onRevertAction: revertProp = null }) {
   const given = useContext(CopilotActionsContext);
   const onApplyAction = applyProp ?? given?.onApplyAction ?? null;
@@ -170,20 +188,27 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     handled.current.add(key);
     return true;
   };
+  /** Returns the line to say ('' when nothing happened): the summary of the engine, or the quiet failure sentence. */
   const confirmAction = (m) => {
-    if (!once(m, 'confirm')) return;
+    if (!once(m, 'confirm')) return '';
     let out = null;
     try {
       out = onApplyAction?.(m.proposal.action, { lang: m.proposal.lang });
     } catch {
       out = null; // an engine that fails never breaks the panel
     }
-    if (!out?.ok) return patchProposal(m.id, { state: 'failed' });
+    if (!out?.ok) {
+      patchProposal(m.id, { state: 'failed' });
+      return t('studio.chat.act.failed');
+    }
     patchProposal(m.id, { state: 'applied', undoToken: out.undoToken });
     if (prefsRef.current.voiceEnabled && out.summary) speakCopilotText(out.summary, { lang: m.proposal.lang, accent: prefsRef.current.accent }); // a brief spoken confirmation
+    return typeof out.summary === 'string' && out.summary ? out.summary : t('studio.chat.act.done');
   };
   const cancelAction = (m) => {
-    if (once(m, 'cancel')) patchProposal(m.id, { state: 'cancelled' });
+    if (!once(m, 'cancel')) return '';
+    patchProposal(m.id, { state: 'cancelled' });
+    return t('studio.chat.act.cancelled');
   };
   const undoAction = (m) => {
     if (!once(m, 'undo')) return;
@@ -231,6 +256,19 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     if ((!text && !photo) || thinking || photoBusy || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
     const image = photo?.dataUrl;
     stopCopilotSpeech(); // a new question: the previous answer stops being read
+    // hands-free: "confirmo" / "cancela" with a card still waiting in the LAST answer = the tap of its button, here and now (0 network, 0 agent); Deshacer stays on the card
+    const lastAnswer = [...messages].reverse().find((m) => m.role === 'agent');
+    const verdict = !image && lastAnswer?.proposal?.state === 'pending' ? voiceVerdict(text) : null;
+    if (verdict) {
+      const said = verdict === 'yes' ? confirmAction(lastAnswer) : cancelAction(lastAnswer);
+      if (said) {
+        push('user', text);
+        push('agent', said);
+        setDraft('');
+        if (verdict === 'no' && prefsRef.current.voiceEnabled) speakCopilotText(said, { lang: lastAnswer.proposal.lang, accent: prefsRef.current.accent });
+        return;
+      }
+    }
     push('user', text, false, Boolean(image));
     setDraft('');
     setPhoto(null); // the photo belongs to THIS question only: it never stays in the panel nor in the history

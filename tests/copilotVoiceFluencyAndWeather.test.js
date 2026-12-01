@@ -382,7 +382,7 @@ describe('next rain: 7 cached days first (0 ms, 0 fetch), then up to 16 days, be
     expect(api.calls.forecast).toEqual([7]); // from the cache now: 0 requests
     const calm = memory();
     const api2 = wxApi();
-    expect(await agent(api2, { scope: { weatherStorage: calm } })('clima esta semana', { lang: 'es' })).toBe('El clima se ve tranquilo en los próximos días.');
+    expect(await agent(api2, { scope: { weatherStorage: calm } })('clima esta semana', { lang: 'es' })).toBe('En Casa Silva, hoy mínima de 12 y máxima de 22 grados; en los próximos 7 días, entre 12 y 22 grados.'); // 14D: a calm week speaks its temperatures
     expect(api2.calls.forecast).toEqual([7]);
   });
   it('7-day status offline with nothing saved: the honest sentence, no loop of retries', async () => {
@@ -446,10 +446,10 @@ describe('a weather question never carries budget, payments, expenses or health 
       }
     }
   });
-  it('a calm forecast is one calm sentence about the weather', async () => {
+  it('a calm forecast is one sentence of temperatures, about the weather only', async () => {
     await seedCards(storage);
     const out = await agent(wxApi())('¿cómo sería el tiempo para el proyecto Dany?', { lang: 'es' });
-    expect(out).toBe('El clima se ve tranquilo en los próximos días.');
+    expect(out).toBe('En Dany, hoy mínima de 12 y máxima de 22 grados; en los próximos 7 días, entre 12 y 22 grados.'); // 14D: figures, still only weather
     expect(out).not.toMatch(MONEY);
   });
   it('online with nothing saved: ONE refresh of the forecast, then the weather answer (never the figures of the job)', async () => {

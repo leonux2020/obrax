@@ -10,14 +10,14 @@
 // Deleting a project, emptying a list, or touching any field outside a strict white list is not possible: those payloads are not valid actions.
 import { EXPENSE_CATEGORIES, LEDGER_LIMITS, dayOf, normalizeExpenses, normalizeLogbook, withProjectContext } from './ledger.js';
 import { cleanCityOrRegion, parseDay } from './projects.js';
-import { sanitizeText } from './sanitize.js';
+import { sanitizePhone, sanitizeText } from './sanitize.js';
 
 /** The only things an action may do. Deleting a project (or anything else) is not on the list, by design. */
 export const ACTION_TYPES = Object.freeze(['add_log', 'add_expense', 'add_reminder', 'remove_reminder']);
 /** 13B: edit / remove ONE record. Listed apart so the original four stay exactly as they were. */
 export const EDIT_ACTION_TYPES = Object.freeze(['rename_project', 'update_project_field', 'remove_expense', 'remove_log', 'complete_reminder']);
 /** The only project fields an action may change: both really exist in the schema and survive `normalizeProject` (client lives in draft.project.client). The budget is NOT a stored field. */
-export const EDITABLE_FIELDS = Object.freeze(['client', 'cityOrRegion']);
+export const EDITABLE_FIELDS = Object.freeze(['client', 'clientPhone', 'cityOrRegion']);
 const ALLOWED_TYPES = Object.freeze([...ACTION_TYPES, ...EDIT_ACTION_TYPES]);
 const REMINDER_LIMIT = 200;
 const ID_RE = /^[a-z0-9]{4,24}$/;
@@ -27,6 +27,11 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const clean = (v, max) => sanitizeText(v, max).trim();
 const validNow = (n) => Number.isFinite(n) && n > 0;
+/** A phone as projects / drafts keep it (sanitizePhone), or '' when it is not one (fewer than 5 digits is a number nobody can call). */
+const validPhone = (v) => {
+  const phone = sanitizePhone(v).trim();
+  return phone.replace(/\D/g, '').length >= 5 ? phone : '';
+};
 
 /** Lower case, no accents (ñ -> n), single spaces: the way names are compared. */
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -113,7 +118,7 @@ const CLEANERS = {
   },
   update_project_field: (r) => {
     if (typeof r.field !== 'string' || !EDITABLE_FIELDS.includes(r.field) || typeof r.value !== 'string') return null;
-    const value = r.field === 'cityOrRegion' ? cleanCityOrRegion(r.value) : clean(r.value, 60);
+    const value = r.field === 'cityOrRegion' ? cleanCityOrRegion(r.value) : r.field === 'clientPhone' ? validPhone(r.value) : clean(r.value, 60);
     return value ? { type: 'update_project_field', ...target(r), field: r.field, value } : null;
   },
   remove_expense: (r) => {
@@ -396,6 +401,50 @@ function parseField(s, ctx) {
   return value ? { type: 'update_project_field', projectId: hit.project.id, field, value } : null;
 }
 
+// 14D: everyday ways to register the client and the phone of the OPEN job: "registra el nombre del cliente como Daniel", "pon al cliente como…", "el cliente se llama…",
+// "registra el teléfono del cliente…", "registra il cliente come…", "the client is…". A copula ("el cliente es…") needs a value that looks like a name.
+const C_ART = '(?:(?:el|la|al|a\\s+la|il|lo|the|my|mi|su)\\s+)?';
+const C_CLIENT = '(?:cliente|client|customer)\\b';
+const C_NAME = `${C_ART}(?:(?:nombre|name|nome)\\s+(?:del|de\\s+la|de|of\\s+the|of|di)\\s+)?${C_CLIENT}(?:['’]s)?`;
+const C_PHONE = `${C_ART}(?:(?:tel[eé]fono|celular|m[oó]vil|n[uú]mero|phone(?:\\s+number)?|telefono|cellulare|numero)\\s+(?:del|de\\s+la|de|di|of\\s+the|of)\\s+${C_CLIENT}|${C_CLIENT}(?:['’]s)?\\s+(?:phone(?:\\s+number)?|telefono|tel[eé]fono|number|n[uú]mero))`;
+const C_VERB = '(?:registra|registrar|pon|poner|asigna|asignar|guarda|guardar|anota|anotar|define|establece|actualiza|actualizar|cambia|cambiar|registrare|imposta|impostare|salva|salvare|assegna|assegnare|aggiorna|aggiornare|register|set|save|put|assign|record|enter|update|change)';
+const C_LINK = '(?:(?:como|a|al|en|to|as|come|in|es|is|è|e)\\s+|[:=]\\s*)';
+const C_VERB_RE = (who) => re(`${LEAD}${C_VERB}\\s+${who}\\s*(?:${C_LINK})?(?!\\s*(?:de|del|di|of)\\s)(.+)$`);
+const C_COPULA_RE = (who) => re(`${LEAD}${who}\\s+(?:se\\s+llama|si\\s+chiama|is\\s+called|is\\s+named|(es|is|[eè]))\\s+(.+)$`);
+const CLIENT_VERB_RE = C_VERB_RE(C_NAME);
+const PHONE_VERB_RE = C_VERB_RE(C_PHONE);
+const CLIENT_COPULA_RE = C_COPULA_RE(C_NAME);
+const PHONE_COPULA_RE = C_COPULA_RE(C_PHONE);
+const NOT_A_NAME = /^(?:muy|bastante|demasiado|un|una|unos|unas|el|la|los|las|mi|su|no|nunca|siempre|molto|troppo|non|sempre|uno|una|il|lo|i|gli|le|very|too|not|never|always|a|an|the|my|so|quite|really|still|just)\b/i;
+
+/** The phrase after the verb -> a clean value, or ''. `kind` 'phone' keeps a number; a name must be short and have no digits. */
+function clientValue(raw, kind) {
+  const value = String(raw ?? '').trim().replace(QUOTES, '').replace(/[.!?]+$/, '').trim();
+  if (!value) return '';
+  if (kind === 'phone') return validPhone(value);
+  return /\d/.test(value) || value.split(/\s+/).length > 5 ? '' : clean(value, 60);
+}
+
+function parseClientRegister(s, ctx) {
+  const tries = [
+    [PHONE_VERB_RE, 'phone', false],
+    [CLIENT_VERB_RE, 'name', false],
+    [PHONE_COPULA_RE, 'phone', true],
+    [CLIENT_COPULA_RE, 'name', true],
+  ];
+  for (const [rx, kind, copula] of tries) {
+    const m = s.match(rx);
+    if (!m) continue;
+    const link = copula ? m[1] : '';
+    const body = copula ? m[2] : m[1];
+    if (copula && link && kind === 'name' && NOT_A_NAME.test(body.trim())) return null; // "el cliente es muy exigente" is a remark, not a name
+    const value = clientValue(body, kind);
+    const active = activeOf(ctx);
+    return value && active.status === 'ok' ? { type: 'update_project_field', projectId: active.project.id, field: kind === 'phone' ? 'clientPhone' : 'client', value } : null;
+  }
+  return null;
+}
+
 // which ONE expense / note: the open job or "… en Casa Silva", "el último", a word it contains, (expenses) its amount. Anything unclear is null.
 const DEL_VERB = '(?:quita|quitar|borra|borrar|elimina|eliminar|saca|sacar|rimuovi|rimuovere|cancella|cancellare|togli|togliere|remove|delete|erase|drop)';
 const DEL_ART = "(?:(?:el|la|un|una|the|a|il|lo|mi|my|este|esta|ese|esa)\\s+|l['’]\\s*){0,2}";
@@ -534,6 +583,7 @@ export function parseDirectVoiceAction(text, options) {
     parseCompleteReminder(s, ctx) ||
     parseRename(s, ctx) ||
     parseField(s, ctx) ||
+    parseClientRegister(s, ctx) ||
     parseRemoveExpense(s, ctx) ||
     parseRemoveLog(s, ctx) ||
     parseReminder(s, ctx) ||
@@ -545,7 +595,7 @@ export function parseDirectVoiceAction(text, options) {
 // ---- 6. apply + undo ------------------------------------------------------------------------------------------------------
 const TOKEN_V = 1;
 
-const FIELD_WORD = { es: { client: 'el cliente', cityOrRegion: 'la ciudad' }, it: { client: 'il cliente', cityOrRegion: 'la città' }, en: { client: 'client', cityOrRegion: 'city' } };
+const FIELD_WORD = { es: { client: 'el cliente', clientPhone: 'el teléfono del cliente', cityOrRegion: 'la ciudad' }, it: { client: 'il cliente', clientPhone: 'il telefono del cliente', cityOrRegion: 'la città' }, en: { client: 'client', clientPhone: 'client phone', cityOrRegion: 'city' } };
 const SAID = {
   es: {
     log: (n) => `Anotado en la bitácora de ${n}.`,
@@ -673,6 +723,15 @@ const unknown = (project) => !isObj(project?.draft?.project);
 const FIELDS = {
   name: { read: (p) => p.draft.project.name, patch: (p, v) => ({ draft: { ...p.draft, project: { ...p.draft.project, name: v } } }), back: (p, v) => ({ ...p, draft: { ...p.draft, project: { ...p.draft.project, name: v } } }) },
   client: { read: (p) => p.draft.project.client, patch: (p, v) => ({ draft: { ...p.draft, project: { ...p.draft.project, client: v } } }), back: (p, v) => ({ ...p, draft: { ...p.draft, project: { ...p.draft.project, client: v } } }) },
+  // 14A: the phone of the client is an optional key of draft.project (absent when empty); Deshacer takes it away again when there was none
+  clientPhone: {
+    read: (p) => (typeof p.draft.project.clientPhone === 'string' ? p.draft.project.clientPhone : ''),
+    patch: (p, v) => ({ draft: { ...p.draft, project: { ...p.draft.project, clientPhone: v } } }),
+    back: (p, v) => {
+      const { clientPhone: _gone, ...rest } = p.draft.project;
+      return { ...p, draft: { ...p.draft, project: v ? { ...rest, clientPhone: v } : rest } };
+    },
+  },
   // like ProjectSheet: typing a new place clears the coordinates (they belonged to the old one); Deshacer brings both back
   cityOrRegion: { read: (p) => (typeof p.cityOrRegion === 'string' ? p.cityOrRegion : ''), patch: (p, v) => ({ cityOrRegion: v, location: null }), back: (p, v) => ({ ...p, cityOrRegion: v }) },
 };
