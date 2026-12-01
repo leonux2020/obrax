@@ -30,15 +30,39 @@ export function idbProjectBackend(factory) {
   };
 }
 
-export function createProjectStore(primary = null) {
+/** A full disk / quota error (DOMException QuotaExceededError, code 22, or Firefox's own name). */
+export const isQuotaError = (err) => Boolean(err) && typeof err === 'object' && (/quota/i.test(String(err.name)) || err.code === 22 || err.code === 1014);
+
+/**
+ * `primary` is the real backend (IndexedDB); without one the store lives on memory because the device has none (the environment, NOT a failure).
+ * When the primary FAILS (quota or anything else) the store falls to memory and says so: `getStatus()` -> { kind, degraded, reason: 'quota' | 'error' | 'local' | '' },
+ * `subscribe(listener)` (returns the unsubscribe) and `onStorageDegraded(status)` are told once, at the moment it happens. `reportDegraded(cause)` is how the app reports
+ * a write that did not stick elsewhere (localStorage: reason 'local'); the first reason stays. A degraded session stays degraded: only a restart clears it.
+ */
+export function createProjectStore(primary = null, { onStorageDegraded = null } = {}) {
   const fallback = memoryProjectBackend();
   let backend = primary || fallback;
+  let status = { kind: backend.kind, degraded: false, reason: '' };
+  const listeners = new Set();
+  const degrade = (cause) => {
+    if (status.degraded) return;
+    const reason = typeof cause === 'string' && cause ? cause : isQuotaError(cause) ? 'quota' : 'error';
+    status = { kind: backend.kind, degraded: true, reason };
+    for (const fn of [...listeners, onStorageDegraded]) {
+      try {
+        if (typeof fn === 'function') fn({ ...status });
+      } catch {
+        /* a listener that fails never breaks the store */
+      }
+    }
+  };
   const guard = async (op, ...args) => {
     try {
       return await backend[op](...args);
-    } catch {
+    } catch (err) {
       if (backend === fallback) throw new Error('project store unavailable');
       backend = fallback;
+      degrade(err); // the data now lives on memory only: never silent
       return fallback[op](...args);
     }
   };
@@ -46,6 +70,12 @@ export function createProjectStore(primary = null) {
     get kind() {
       return backend.kind;
     },
+    getStatus: () => ({ ...status }),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    reportDegraded: degrade,
     /** All stored projects, validated, newest first (display order is decided by the dashboard). */
     async load() {
       const list = normalizeProjects(await guard('getAll'));

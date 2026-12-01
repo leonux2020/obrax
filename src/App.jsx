@@ -7,7 +7,7 @@ import { paymentPhotosFor } from './lib/paymentPhotos.js';
 import { projectStore } from './lib/projectStore.js';
 import { logoStore } from './lib/companyStore.js';
 import { hasIndexedDb } from './lib/db.js';
-import { I18nProvider, makeI18n } from './lib/i18n.jsx';
+import { I18nProvider, makeI18n, useI18n } from './lib/i18n.jsx';
 import { getRegion, LANGS, REGIONS } from './lib/regions.js';
 import { wipeLocalData } from './lib/session.js';
 import { adoptCompany, cleanBudgetModel, cleanCityOrRegion, cleanWorkType, documentCompany, isClosed, modeForBudget, newExtension, newProject, projectTitle, toDayString } from './lib/projects.js';
@@ -38,7 +38,7 @@ import { createDriveClient } from './lib/drive.js';
 import { createDriveSync, getSeenRemote, setSeenRemote } from './lib/driveSync.js';
 import { scheduleSanitize } from './lib/driveSanitizer.js';
 import { mergeProjectLists, nextStamp, stampProject, stampProjects } from './lib/merge.js';
-import { markDeleted, mergeTomb } from './lib/tombstones.js';
+import { loadTombs, markDeleted, mergeTomb } from './lib/tombstones.js';
 import { collectBackup, hasNoProjects, parseBackup, restoreBackup } from './lib/backup.js';
 import { projectLimitReached } from './lib/pro.js';
 import { usePro } from './lib/usePro.js';
@@ -87,6 +87,22 @@ import SplashScreen from './components/SplashScreen.jsx';
 import ProfileSetup from './components/ProfileSetup.jsx';
 import ProPaywall from './components/ProPaywall.jsx';
 import RestorePrompt from './components/RestorePrompt.jsx';
+
+/** A project write never fails in silence: the store reports its own fallback to memory; a rejection (nothing left to write to) is reported through this. */
+const reportStoreFailure = (err) => projectStore.reportDegraded(err);
+
+/** One row, always on top while the storage is failing: the changes live in memory only, and the way out (Settings, where the backup is) is one tap away. */
+function StorageBanner({ onSettings }) {
+  const { t } = useI18n();
+  return (
+    <div role="alert" data-testid="storage-banner" className="fixed inset-x-0 top-0 z-[90] flex items-center gap-3 bg-black px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <p className="min-w-0 flex-1 text-sm font-normal leading-snug text-red-400/90">{t('storage.degraded')}</p>
+      <button type="button" onClick={onSettings} data-testid="storage-banner-action" className="min-h-[44px] shrink-0 rounded-full bg-red-400/90 px-4 text-sm font-normal text-black transition active:scale-95 active:opacity-70">
+        {t('storage.degraded.action')}
+      </button>
+    </div>
+  );
+}
 
 // Loads the saved projects and performs the one-off migration of the pre-dashboard single draft.
 // It is shared (one in-flight promise) so React StrictMode's double effect — or a quick remount —
@@ -153,8 +169,8 @@ const loadReminders = () => {
 const saveReminders = (list) => {
   try {
     localStorage.setItem(REMINDERS_KEY, JSON.stringify(list));
-  } catch {
-    /* private mode / full storage: the reminders still work for this session */
+  } catch (err) {
+    projectStore.reportDegraded(err); // private mode / full storage: the reminders still work for this session, and the user is told they are not saved
   }
 };
 
@@ -417,7 +433,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       setLogo(l);
       // projects that predate the capsule are sealed once (the prices they show NOW are copied into them) and get their totals cache; no edit stamp
       const sealed = list.map((p) => recalculateProjectTotals(p));
-      sealed.forEach((p, i) => p !== list[i] && projectStore.save(p).catch(() => {}));
+      sealed.forEach((p, i) => p !== list[i] && projectStore.save(p).catch(reportStoreFailure));
       setProjects(sealed);
       // SELF-HEALING: a legacy project that just got its capsule holds numbers every device will agree on, so it goes up to Drive by itself:
       // the Auto-Sync daemon is woken silently (it pulls and merges first, then uploads). No toast, no phantom edit by the user.
@@ -432,13 +448,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   // ---- persistence of the open project (debounced) + flush when the page is hidden --------------------
   useEffect(() => {
     if (!active) return undefined;
-    const id = setTimeout(() => !wipingRef.current && projectStore.save(active).catch(() => {}), 250);
+    const id = setTimeout(() => !wipingRef.current && projectStore.save(active).catch(reportStoreFailure), 250);
     return () => clearTimeout(id);
   }, [active]);
   // `pagehide` alone is not reliable on mobile / installed PWAs (the OS often freezes or kills the page without it):
   // `visibilitychange -> hidden` is the last event that is guaranteed to run, so the open project is also flushed there.
   useEffect(() => {
-    const flush = () => activeRef.current && !wipingRef.current && projectStore.save(activeRef.current).catch(() => {});
+    const flush = () => activeRef.current && !wipingRef.current && projectStore.save(activeRef.current).catch(reportStoreFailure);
     const onVisibility = () => document.visibilityState === 'hidden' && flush();
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', onVisibility);
@@ -452,7 +468,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const commit = useCallback((project) => {
     const stamped = recalculateProjectTotals(stampProject(projectsRef.current?.find((p) => p.id === project.id), project), { at: project.draft?.capsule ? Date.now() : 1 }); // records changed / deleted by this commit are marked for the merge
     setProjects((list) => (list.some((p) => p.id === stamped.id) ? list.map((p) => (p.id === stamped.id ? stamped : p)) : [stamped, ...list]));
-    projectStore.save(stamped).catch(() => {});
+    projectStore.save(stamped).catch(reportStoreFailure);
   }, [setProjects]);
 
   // ---- deferred receipts (offline scanner) ---------------------------------------------------------------------
@@ -480,7 +496,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     const next = grow(target);
     projectsRef.current = projectsRef.current.map((p) => (p.id === projectId ? next : p)); // two receipts in a row stack up
     setProjects((list) => list.map((p) => (p.id === projectId ? grow(p) : p))); // the state change is what wakes the Auto-Sync daemon (markDirty)
-    if (activeRef.current?.id !== projectId) projectStore.save(next).catch(() => {}); // the open project saves itself
+    if (activeRef.current?.id !== projectId) projectStore.save(next).catch(reportStoreFailure); // the open project saves itself
     return true;
   }, []);
   const notifyUser = useCallback(
@@ -517,7 +533,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   }, []);
 
   const closeProject = useCallback(() => {
-    if (activeRef.current) projectStore.save(activeRef.current).catch(() => {});
+    if (activeRef.current) projectStore.save(activeRef.current).catch(reportStoreFailure);
     openedId.current = null;
     setActiveId(null);
     setFromAccounting(false);
@@ -731,7 +747,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
 
   const deleteProject = (id) => {
     markDeleted('projects', id); // so another device does not bring it back from the Drive backup
-    projectStore.remove(id).catch(() => {});
+    if (!loadTombs().projects?.[id]) projectStore.reportDegraded('local'); // the tombstone did not stick (localStorage full / blocked): never silent
+    projectStore.remove(id).catch(reportStoreFailure);
     photoStoreFor(id).clear().catch(() => {});
     notePhotosFor(id).clear().catch(() => {}); // the photos of its logbook notes go with it
     receiptPhotosFor(id).clear().catch(() => {}); // and the pictures of its receipts
@@ -759,7 +776,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     setLogo(newLogo || '');
     setMeta({ onboarded: true, drive: drive !== false });
     const next = (projects || []).map((p) => adoptCompany(p, clean, newLogo));
-    next.forEach((p, i) => p !== projects[i] && projectStore.save(p).catch(() => {}));
+    next.forEach((p, i) => p !== projects[i] && projectStore.save(p).catch(reportStoreFailure));
     setProjects(next);
   };
 
@@ -985,6 +1002,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   });
   // Google said (silently) that it needs the user: the screens offer "Reconectar Drive", the only way back besides "Enviar a Drive"
   const driveNeedsReconnect = useSyncExternalStore(subscribeDriveAuth, needsDriveInteraction, () => false);
+  const storageReason = useSyncExternalStore(projectStore.subscribe, () => projectStore.getStatus().reason, () => ''); // '' = healthy; anything else = the changes live in memory only
   // "Reconectar Drive" (a tap): the one place where the Google window may open to renew the token; the parked files go up right after
   const reconnectDrive = useCallback(async () => {
     const token = await ensureDriveToken({ interactive: true, hint: userRef.current?.email || '' }).catch(() => null);
@@ -1453,6 +1471,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
             <ProjectSheet project={editing} onSave={(f) => editProject(editing, f)} onDelete={() => deleteProject(editing.id)} onClose={() => setSheet(null)} />
           )}
           {paywall && <ProPaywall feature={paywall} onClose={() => setPaywall(null)} />}
+          {storageReason && <StorageBanner onSettings={() => goTab('settings')} />}
           <ToastHost />
         </CopilotActionsContext.Provider>
       )}

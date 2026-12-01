@@ -32,20 +32,66 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const newEntryId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-6);
 
+// ---- reading a number out of a text --------------------------------------------------------------------------------------------------------
+// ONE pure parser for every amount that may arrive as TEXT (a restore from Drive, an old record, a form): "1.250,50" (EU / Latin), "1,250.50" (US), "12,5", "$1.250,50",
+// "-407.250". With both separators the LAST one is the decimal and the other one groups thousands; a lone separator repeated groups thousands; a lone separator that
+// appears once is a decimal, EXCEPT when exactly three digits follow a 1-3 digit head without a leading zero ("12.500" = 12500: money has at most 2 decimals).
+// Anything that is not unambiguously a number is null: it is never guessed ("1.2.3", "abc", "5-").
+const THOUSANDS = (parts) => /^\d{1,3}$/.test(parts[0]) && parts.slice(1).every((g) => /^\d{3}$/.test(g));
+
+export function parseMoneyNumber(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string') return null;
+  let s = v.replace(/[\s\u00a0\u202f$€£]/g, '').replace(/\u2212/g, '-');
+  const sign = s[0] === '-' ? -1 : 1;
+  if (s[0] === '-' || s[0] === '+') s = s.slice(1);
+  if (/^\d+(?:\.\d+)?e[-+]?\d+$/i.test(s)) {
+    const sci = Number(s) * sign;
+    return Number.isFinite(sci) ? sci : null;
+  }
+  if (!/^\d[\d.,]*$/.test(s)) return null;
+  const dots = s.split('.').length - 1;
+  const commas = s.split(',').length - 1;
+  let whole = s;
+  let frac = '';
+  if (dots && commas) {
+    const at = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+    const decimal = s[at];
+    const head = s.slice(0, at);
+    frac = s.slice(at + 1);
+    if (head.includes(decimal) || !/^\d+$/.test(frac) || !THOUSANDS(head.split(decimal === '.' ? ',' : '.'))) return null;
+    whole = head.replace(/[.,]/g, '');
+  } else if (dots + commas > 1) {
+    const parts = s.split(dots ? '.' : ',');
+    if (!THOUSANDS(parts)) return null;
+    whole = parts.join('');
+  } else if (dots + commas === 1) {
+    const [a, b] = s.split(dots ? '.' : ',');
+    if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return null;
+    if (b.length === 3 && /^[1-9]\d{0,2}$/.test(a)) whole = a + b;
+    else {
+      whole = a;
+      frac = b;
+    }
+  }
+  const n = Number(frac ? `${whole}.${frac}` : whole) * sign;
+  return Number.isFinite(n) ? n || 0 : null; // `|| 0`: "-0" is 0
+}
+
+const cents2 = (n) => Math.round(n * 100) / 100;
 const amount = (v) => {
-  const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
-  return Number.isFinite(n) && n > 0 && n <= LEDGER_LIMITS.maxAmount ? Math.round(n * 100) / 100 : null;
+  const n = parseMoneyNumber(v);
+  return n !== null && n > 0 && n <= LEDGER_LIMITS.maxAmount ? cents2(n) : null;
 };
 // a SIGNED amount: expenses may carry a negative line (a global discount of a receipt); 0 is not an amount
 const signedAmount = (v) => {
-  const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
-  return Number.isFinite(n) && n !== 0 && Math.abs(n) <= LEDGER_LIMITS.maxAmount ? Math.round(n * 100) / 100 : null;
+  const n = parseMoneyNumber(v);
+  return n !== null && n !== 0 && Math.abs(n) <= LEDGER_LIMITS.maxAmount ? cents2(n) : null;
 };
 // like `amount` but 0 is a real value (an exempt document has tax 0)
 const amount0 = (v) => {
-  if (v === null || v === undefined || v === '') return null;
-  const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
-  return Number.isFinite(n) && n >= 0 && n <= LEDGER_LIMITS.maxAmount ? Math.round(n * 100) / 100 : null;
+  const n = parseMoneyNumber(v);
+  return n !== null && n >= 0 && n <= LEDGER_LIMITS.maxAmount ? cents2(n) : null;
 };
 const stamp = (v, fallback = 0) => {
   const n = Number(v);
@@ -255,10 +301,10 @@ export const locationLabel = (loc) => (loc ? loc.label || `${loc.lat.toFixed(4)}
  * poison a total with NaN. Anything that is not a finite number counts as 0.
  */
 export const toAmount = (v) => {
-  const n = typeof v === 'string' ? Number(v.trim().replace(',', '.')) : Number(v);
-  if (Number.isFinite(n)) return n;
-  const f = typeof v === 'string' ? parseFloat(v.replace(',', '.')) : NaN;
-  return Number.isFinite(f) ? f : 0;
+  const n = parseMoneyNumber(v);
+  if (n !== null) return n;
+  const lead = typeof v === 'string' ? v.match(/^[\s$€£]*[-+\u2212]?[\s$€£]*\d[\d.,]*(?![-+\u2212])/) : null; // "12abc" and "1.250,50 CLP" still count (the number in front)
+  return lead ? parseMoneyNumber(lead[0]) ?? 0 : 0;
 };
 // every total adds the BASE value of a record (the frozen `amountBase` of a foreign expense; the plain `amount` of everything else)
 const sum = (list) => (Array.isArray(list) ? list : []).reduce((s, x) => s + baseOf(x), 0);
