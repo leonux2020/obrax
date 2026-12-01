@@ -177,7 +177,7 @@ describe('real temperatures, spoken: today low / high and the range of the days 
     const api = wxApi(hot);
     const ask = agent(api, { project: QUINCHO });
     expect(await ask('cómo viene el clima', { lang: 'es' })).toBe('Ojo con calor extremo el sábado en Quincho.');
-    expect(await ask('temperaturas de esta semana', { lang: 'es' })).toBe('Ojo con calor extremo el sábado en Quincho. En Quincho, hoy mínima de 9 y máxima de 21 grados; en los próximos 7 días, entre 7 y 38 grados.');
+    expect(await ask('temperaturas de esta semana', { lang: 'es' })).toBe('Ojo con calor extremo el sábado en Quincho. Hoy mínima de 9 y máxima de 21 grados; en los próximos 7 días, entre 7 y 38 grados.'); // the job is said ONCE (it used to repeat "en Quincho. En Quincho")
   });
   it('it / en speak their own sentence', async () => {
     const ask = agent(wxApi(TEMPS), { project: QUINCHO });

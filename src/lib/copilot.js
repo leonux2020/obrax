@@ -23,6 +23,7 @@ import { collectDirectoryContacts, findContactForCall, fold, sanitizeTelHref } f
 import { loadWorkers } from './workers.js';
 import { findNextWeatherEvent, weatherPlace } from './weather.js';
 import { EXTENDED_DAYS, FORECAST_DAYS, fetchExtendedWeather, readCardWeather, refreshCardWeathers } from './weatherService.js';
+import { WEATHER_WORDS as WEATHER_INTENT, composeWeatherAnswer, formatForecastForGrounding, parseWeatherQuery } from './copilotWeatherNlu.js'; // the weather brain: slots + local composition (pure)
 
 export const COPILOT_LIMITS = Object.freeze({
   inputChars: 500, // what one message may hold
@@ -322,11 +323,7 @@ const INTENTS = [
     en: /\b(reminders?|what is due|what s due|whats due|what do i (need|have) to do|what should i do today|to do today|my tasks|pending tasks)\b/,
   }],
   // a weather question (present, future, conditional): its OWN handler, before the alerts; it answers the forecast of a job and nothing else (never budget, payments or health)
-  ['weather', {
-    es: /\b(?:clima|pronosticos?|meteorologi\w*|temperaturas?|grados|calor|frio|(?:maxima|minima)s? (?:de hoy|de manana|del dia|prevista|esperada)|(?:maxima|minima) y (?:la )?(?:maxima|minima)|previsiones? del (?:tiempo|clima)|(?:como|que) (?:(?:va a|iba a) (?:ser|estar|hacer) |(?:sera|seria|estara|estaria|viene|vendra|vendria|esta|estaba|va|hara|haria|hay|habra|habria|tendremos|tendra|tendria) )(?:el |la |un )?(?:clima|tiempo\b(?! de\b))|que (?:tiempo|clima) (?:hara|haria|hace|habra|habria|tendremos|tendra|tendria|viene|vendra|se espera|espera\w*))\b/,
-    it: /\b(?:meteo|previsioni|previsione|temperatur[ae]|gradi|caldo|freddo|che tempo (?:fara|fa|farebbe|ci sara|ci sarebbe|avremo|avra|avrebbe)|come (?:sara|sarebbe|sta|stara|va|viene|e) (?:il |lo )?tempo\b(?! di\b))\b/,
-    en: /\b(?:weather|forecast|temperatures|(?:the|current|outside|today) temperature|degrees|how (?:hot|cold))\b/,
-  }],
+  ['weather', WEATHER_INTENT],
   ['alerts', {
     es: /\b(alertas?|hay (algun )?problemas?|novedades( criticas)?)\b/,
     it: /\b(allerte|allerta|avvisi|ci sono (dei )?problemi|c e (qualche|un) problema|novita critiche)\b/,
@@ -335,13 +332,14 @@ const INTENTS = [
 ];
 
 /** { intent, langs (the languages whose words matched), hit (the matched words) } for text already run through intentText, or null. */
-function matchIntent(text) {
+function matchIntent(text, history) {
   if (!text || ACTION_START.test(text)) return null;
   for (const [intent, byLang] of INTENTS) {
     const found = Object.entries(byLang).map(([lang, rx]) => [lang, rx.exec(text)]).filter(([, m]) => m);
     if (found.length) return { intent, langs: found.map(([lang]) => lang), hit: found.map(([, m]) => m[0]) };
   }
-  return null;
+  const wx = parseWeatherQuery(text, { history }); // "cómo estará el domingo", "qué día llueve después de 14 días", a question of judgement about the work: weather without the usual words
+  return wx.isWeather ? { intent: 'weather', langs: wx.langs, hit: [] } : null;
 }
 
 /**
@@ -501,9 +499,9 @@ function answerAlerts(lang, text, ctx, data, wxOnly = WEATHER_WORDS.test(text)) 
 }
 
 const WEATHER_TEXT = {
-  es: { noPlace: 'No tengo la ubicación de {name}; añade la ciudad para ver el clima.', notFound: 'No encuentro la obra «{name}».' },
-  it: { noPlace: 'Non ho la posizione di {name}; aggiungi la città per vedere il meteo.', notFound: 'Non trovo il cantiere «{name}».' },
-  en: { noPlace: "I don't have a location for {name}; add the city to see the weather.", notFound: 'I can\'t find the job “{name}”.' },
+  es: { noPlace: 'No tengo la ubicación de {name}; añade la ciudad para ver el clima.', notFound: 'No encuentro la obra «{name}».', noNet: 'Sin conexión no pude ver más allá de los {n} días guardados.', offline: 'No pude descargar el pronóstico de {name}: falta conexión o el servicio del clima no responde. Inténtalo de nuevo con internet.' },
+  it: { noPlace: 'Non ho la posizione di {name}; aggiungi la città per vedere il meteo.', notFound: 'Non trovo il cantiere «{name}».', noNet: 'Senza connessione non ho potuto vedere oltre i {n} giorni salvati.', offline: 'Non sono riuscito a scaricare le previsioni di {name}: manca la connessione o il servizio meteo non risponde. Riprova con internet.' },
+  en: { noPlace: "I don't have a location for {name}; add the city to see the weather.", notFound: 'I can\'t find the job “{name}”.', noNet: 'I had no connection to look beyond the {n} saved days.', offline: "I couldn't download the forecast for {name}: there is no connection or the weather service is not answering. Try again with internet." },
 };
 // "…para el proyecto Dany esta semana": the words after the job marker; they stop at the first of these (a job name may still contain "de" and the like: longer prefixes are tried first)
 const JOB_MARK = /\b(?:proyecto|obra|cantiere|progetto|project|job|site)\s+(?:(?:de|del|di|of)\s+)?(.+)$/;
@@ -527,37 +525,6 @@ function weatherTarget(text, ctx) {
   return { status: 'not_found', name: titleCase(head.join(' ')) };
 }
 
-// 14D: real temperatures. "tiempo / temperaturas / próximos 14 días": the low and high of today and the range of the days asked (the 7 saved days; up to 16 online, by the agent).
-const TEMPS_TEXT = {
-  es: { head: 'En {name}, ', today: 'hoy mínima de {lo} y máxima de {hi} grados', range: 'en los próximos {n} días, entre {lo} y {hi} grados', noNet: 'Sin conexión no pude ver más allá de los {n} días guardados.', offline: 'No pude descargar el pronóstico de {name}: falta conexión o el servicio del clima no responde. Inténtalo de nuevo con internet.' },
-  it: { head: 'A {name}, ', today: 'oggi minima di {lo} e massima di {hi} gradi', range: 'nei prossimi {n} giorni, tra {lo} e {hi} gradi', noNet: 'Senza connessione non ho potuto vedere oltre i {n} giorni salvati.', offline: 'Non sono riuscito a scaricare le previsioni di {name}: manca la connessione o il servizio meteo non risponde. Riprova con internet.' },
-  en: { head: 'At {name}, ', today: 'today the low is {lo} and the high {hi} degrees', range: 'over the next {n} days, between {lo} and {hi} degrees', noNet: 'I had no connection to look beyond the {n} saved days.', offline: "I couldn't download the forecast for {name}: there is no connection or the weather service is not answering. Try again with internet." },
-};
-const TEMP_WORDS = /\b(?:temperaturas?|temperatur[ae]|grados|gradi|degrees|maxim[ao]s?|minim[ao]s?|massim[ao]|calor|frio|caldo|freddo|how (?:hot|cold))\b/;
-const SPAN_RE = /\b(\d{1,3})\s*(dias?|days?|giorni|semanas?|weeks?|settimane)\b/;
-
-/** How many days the question asks for: { n (1..16, 7 by default), asked }. "14 días", "next 30 days" (16 is the longest forecast there is), "2 semanas". */
-function spanOf(text) {
-  const m = SPAN_RE.exec(text);
-  if (!m) return { n: FORECAST_DAYS, asked: false };
-  const n = Number(m[1]) * (/^(?:sem|week|sett)/.test(m[2]) ? 7 : 1);
-  return Number.isFinite(n) && n >= 1 ? { n: Math.min(n, EXTENDED_DAYS), asked: true } : { n: FORECAST_DAYS, asked: false };
-}
-
-/** The spoken range of `days` (today first, `need` of them): '' when no day carries a believable temperature. */
-function tempsSentence(language, name, days, need, today) {
-  const w = TEMPS_TEXT[language];
-  const window = days.slice(0, need);
-  const lows = window.map((d) => d.tMin).filter((n) => Number.isFinite(n));
-  const highs = window.map((d) => d.tMax).filter((n) => Number.isFinite(n));
-  if (!lows.length || !highs.length) return '';
-  const first = window[0];
-  const parts = [];
-  if (first?.date === today && Number.isFinite(first.tMin) && Number.isFinite(first.tMax)) parts.push(fill(w.today, { lo: Math.round(first.tMin), hi: Math.round(first.tMax) }));
-  if (window.length > 1) parts.push(fill(w.range, { n: window.length, lo: Math.round(Math.min(...lows)), hi: Math.round(Math.max(...highs)) }));
-  return parts.length ? `${fill(w.head, { name })}${parts.join('; ')}.` : '';
-}
-
 /** The job of the conversation: the most recent project named in the recent messages of the chat (what the user or the agent said), or null. */
 function jobFromHistory(history, list) {
   for (const m of arr(history).slice(-10).reverse()) {
@@ -568,43 +535,49 @@ function jobFromHistory(history, list) {
   return null;
 }
 
+/** Which job a weather question is about: the named one, else the open one, else the last one of the chat, else the only live one: { target, single } (`single` null = none / ambiguous). */
+function pickWeatherJob(text, ctx, opts) {
+  const target = weatherTarget(text, ctx);
+  const live = ctx.list.filter((p) => !isClosed(p));
+  const remembered = !target && !ctx.open && !ctx.all ? jobFromHistory(opts.history, ctx.list) : null;
+  const job = target?.project ?? remembered ?? (ctx.all ? null : ctx.open);
+  return { target, job, single: job ?? (!ctx.all && live.length === 1 ? live[0] : null) };
+}
+
+/** The spoken warning of the CACHED forecast of the scope ('' when nothing is risky). */
+function weatherWarnings(lang, text, scoped, data) {
+  return collectAlerts(scoped, data, 'weather').signals.length ? answerAlerts(lang, text, scoped, data, true) : '';
+}
+
 /**
- * A weather question: the forecast of ONE job (the named one, else the open one, else the last one of the chat) or of the open jobs, and nothing else. A job without a place says so in
- * ONE sentence; with nothing saved and no network the honest "not saved yet" sentence stays. With ONE job the answer carries real figures (today's low / high and the range of the days
- * asked); a risk of the saved forecast is said first. Budget, payments, expenses and health are never part of it.
+ * A weather question: the forecast of ONE job (see pickWeatherJob) or of the open jobs, and nothing else. A job without a place says so in ONE sentence; with nothing saved the agent downloads it
+ * (`pending`) and, if it cannot, the honest sentence stays. With ONE job the answer is composed by copilotWeatherNlu from the slots of the question (a day, the hottest, the rain, a target
+ * temperature, the summary); a risk of the saved forecast is said first. Budget, payments, expenses and health are never part of it.
  */
 function answerWeather(lang, text, ctx, data, opts) {
   const w = WEATHER_TEXT[lang];
   const done = (said, pending) => ({ handled: true, text: said, source: 'local', ...(pending ? { pending } : {}) });
-  const target = weatherTarget(text, ctx);
+  const { target, job, single } = pickWeatherJob(text, ctx, opts);
   if (target?.status === 'ambiguous') return done(LOGBOOK_TEXT[lang].ambiguous);
   if (target?.status === 'not_found') return done(fill(w.notFound, { name: target.name ?? '—' }));
-  const live = ctx.list.filter((p) => !isClosed(p));
-  const remembered = !target && !ctx.open && !ctx.all ? jobFromHistory(opts.history, ctx.list) : null;
-  const job = target?.project ?? remembered ?? (ctx.all ? null : ctx.open);
   if (job && !weatherPlace(job, job.draft?.regionCode)) return done(fill(w.noPlace, { name: nameOfProject(job) || '—' }));
-  const single = job ?? (!ctx.all && live.length === 1 ? live[0] : null);
   const scoped = single ? { ...ctx, named: [single], scope: [single] } : ctx;
   if (!single) return done(answerAlerts(lang, text, scoped, data, true), data.pending);
-  const t = TEMPS_TEXT[lang];
   const today = dayOf(data.when);
   const name = nameOfProject(single) || '—';
-  const span = spanOf(text);
-  const asked = TEMP_WORDS.test(text) || span.asked;
+  const parsed = parseWeatherQuery(text, { history: opts.history, lang });
+  const need = parsed.facet === 'specific_day' ? FORECAST_DAYS : parsed.windowDays; // a day of the week is always inside the saved 7
   const days = upcomingDays(weatherReading(single, opts, data.when)?.days, today);
   if (!days.length) {
-    // nothing saved for a job WITH a place: the agent downloads it (pending); if it cannot, `offline` (the job and the missing connection) is what it says (Gemini is never asked)
-    if (span.n <= FORECAST_DAYS) return done(answerAlerts(lang, text, scoped, data, true), data.pending); // the 7-day question keeps its sentence
-    return done(ALERT_TEXT[lang].wxNone, { type: 'temps', projectId: single.id, need: span.n, language: lang, name, offline: fill(t.offline, { name }) });
+    if (need <= FORECAST_DAYS) return done(answerAlerts(lang, text, scoped, data, true), data.pending);
+    return done(ALERT_TEXT[lang].wxNone, { type: 'temps', projectId: single.id, need, language: lang, name, parsed, offline: fill(w.offline, { name }) });
   }
-  const need = Math.min(span.n, days.length);
-  const figures = tempsSentence(lang, name, days, need, today);
-  if (!figures) return done(answerAlerts(lang, text, scoped, data, true), data.pending); // no believable temperature saved: the old sentence, honest
-  const { signals } = collectAlerts(scoped, data, 'weather');
-  const warnings = signals.length ? answerAlerts(lang, text, scoped, data, true) : '';
-  const beyond = span.n > days.length && days.length < EXTENDED_DAYS;
-  const said = [warnings, !warnings || asked ? figures : '', beyond ? fill(t.noNet, { n: days.length }) : ''].filter(Boolean).join(' ');
-  return done(said, beyond ? { type: 'temps', projectId: single.id, need: span.n, language: lang, name, lead: warnings } : null);
+  const warnings = weatherWarnings(lang, text, scoped, data);
+  const said = composeWeatherAnswer(parsed, { projectName: name, days, alerts: warnings, lang, requestedWindow: need, today });
+  if (!said) return done(answerAlerts(lang, text, scoped, data, true), data.pending); // no believable temperature saved: the old sentence, honest
+  const beyond = need > days.length && days.length < EXTENDED_DAYS;
+  const noNet = beyond && parsed.facet === 'summary' ? ` ${fill(w.noNet, { n: days.length })}` : ''; // the other facets say it themselves ("Solo pude ver los próximos 7 días")
+  return done(`${said}${noNet}`, beyond ? { type: 'temps', projectId: single.id, need, language: lang, name, parsed, lead: warnings } : null);
 }
 
 /** The answer of an agenda question (reminders / alerts / logbook) for the data of the device; `{ handled: false }` when it cannot be answered. */
@@ -691,14 +664,44 @@ async function resolvePending(pending, question, localOpts, { fetchImpl, now }) 
     // 14D: more than the saved week was asked ("temperaturas de los próximos 14 días"): ONE 16-day request, then the range of the days asked (a risk of the saved week stays first)
     const wide = await fetchExtendedWeather(weatherPlace(project, project.draft?.regionCode), tools);
     const days = upcomingDays(wide?.days, dayOf(now));
-    const said = days.length ? tempsSentence(pending.language, pending.name, days, Math.min(pending.need, days.length), dayOf(now)) : '';
-    return said ? [pending.lead, said].filter(Boolean).join(' ') : null;
+    return days.length ? composeWeatherAnswer(pending.parsed, { projectName: pending.name, days, alerts: pending.lead, lang: pending.language, requestedWindow: pending.need, today: dayOf(now) }) || null : null;
   }
   if (pending.type !== 'extended' || !project) return null;
   const reading = await fetchExtendedWeather(weatherPlace(project, project.draft?.regionCode), tools);
   if (!reading) return null;
   const today = dayOf(now);
   return nextWeatherSentence(pending.language, pending.kind, pending.name, findNextWeatherEvent(upcomingDays(reading.days, today), pending.kind), today);
+}
+
+/**
+ * LAYER 3 (grounding on demand): a weather question of JUDGEMENT (advice on the work, or money mixed in: facet 'complex') is NOT answered by a template. With a connection the real forecast of the job
+ * (saved, else ONE download of 16 days) travels to Gemini as ONE compact block in the dynamic context of that turn; offline with a saved forecast the concrete summary is the answer.
+ * @returns {Promise<{ block?: string, local?: string }>} `{}` = nothing to add (not a judgement question, no job to ground, no key, a failed download: Gemini answers as usual)
+ */
+async function groundWeather(question, opts, { fetchImpl, hasKey }) {
+  const parsed = parseWeatherQuery(question, { history: opts.history, lang: opts.lang });
+  if (!parsed.isWeather || parsed.facet !== 'complex') return {};
+  const text = intentText(question);
+  const ctx = scopeOf(text, opts, OTHER_SCOPE.test(text));
+  const { single } = pickWeatherJob(text, ctx, opts);
+  const place = single ? weatherPlace(single, single.draft?.regionCode) : null;
+  if (!single || !place) return {};
+  const lang = parsed.lang;
+  const name = nameOfProject(single) || '—';
+  const today = dayOf(opts.now);
+  let days = upcomingDays(weatherReading(single, opts, opts.now)?.days, today);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!days.length) return { local: fill(WEATHER_TEXT[lang].offline, { name }) };
+    const data = { reminders: opts.reminders, budget: opts.budget ?? null, when: opts.now, weather: opts.weather, weatherByProject: opts.weatherByProject, weatherStorage: opts.weatherStorage };
+    const alerts = weatherWarnings(lang, text, { ...ctx, named: [single], scope: [single] }, data);
+    return { local: composeWeatherAnswer({ ...parsed, facet: 'summary', wantsTemps: true }, { projectName: name, days, alerts, lang, requestedWindow: parsed.windowDays, today }) || alerts || fill(WEATHER_TEXT[lang].offline, { name }) };
+  }
+  if (!hasKey) return {};
+  if (days.length < Math.max(parsed.windowDays, FORECAST_DAYS)) {
+    const wide = upcomingDays((await fetchExtendedWeather(place, { fetchImpl, storage: opts.weatherStorage ?? undefined, now: opts.now }))?.days, today);
+    if (wide.length > days.length) days = wide;
+  }
+  return { block: formatForecastForGrounding({ projectName: name, place: place.name, days, windowDays: parsed.windowDays }) };
 }
 
 // ---- 12C: "llama a…" (contacts of the device, a one-tap tel: card) ----------------------------------------------------------------------------------
@@ -784,10 +787,11 @@ export function tryLocalCopilotAnswer(question, opts) {
     if (!text) return NO;
     // the agenda (reminders, alerts, the logbook): words of the intent are taken out before looking for an "open request" (resumen de anotaciones, what did I write)
     const itext = intentText(typed);
-    const found = matchIntent(itext);
+    const found = matchIntent(itext, isObject(opts) ? opts.history : undefined);
     if (text.length > (found?.intent === 'weather' || found?.intent === 'nextwx' ? WEATHER_MAX_CHARS : LOCAL_MAX_CHARS)) return NO;
     if (found?.intent === 'call') return answerCall(found, itext, isObject(opts) ? opts : {}, lang); // before the "other topic" gate: "llama al cliente" is about a person, not about money
     if (found) {
+      if (found.intent === 'weather' && parseWeatherQuery(itext, { history: isObject(opts) ? opts.history : undefined }).facet === 'complex') return NO; // ABSTENTION: judgement about the work / money mixed in: no template (the agent grounds Gemini with the real forecast)
       if ((found.intent !== 'weather' && OTHER_TOPIC.test(text)) || OPEN.test(found.hit.reduce((rest, h) => rest.replace(h, ' '), itext))) return NO;
       return answerAgenda(found, itext, isObject(opts) ? opts : {}, lang);
     }
@@ -1099,7 +1103,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       if (called?.handled) return called.callTarget || called.callCandidates ? { text: called.text, source: 'local', ...(called.callTarget ? { callTarget: called.callTarget } : {}), ...(called.callCandidates ? { callCandidates: called.callCandidates } : {}) } : called.text;
     }
     // a weather question is answered on the device even when only the action scope exists (never Gemini, never the figures of the job)
-    const localScope = isObject(scope) ? scope : !photo && isObject(actionScope) && matchIntent(intentText(question))?.intent === 'weather' ? actionScope : null;
+    const localScope = isObject(scope) ? scope : !photo && isObject(actionScope) && matchIntent(intentText(question), history)?.intent === 'weather' ? actionScope : null;
     if (!photo && localScope) {
       // the direct metrics of the open job are answered right here: no key, no network
       const reminders = arr(localScope.reminders).length ? localScope.reminders : arr(actionScope?.reminders); // the agenda may live only in the action scope
@@ -1117,6 +1121,18 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
           return more || (typeof local.pending.offline === 'string' ? local.pending.offline : '') || local.text; // nothing saved and nothing downloaded: say so, with the job, instead of a vague "open it"
         }
         return local.text;
+      }
+    }
+    let grounding = '';
+    if (!photo && localScope) {
+      try {
+        const reminders = arr(localScope.reminders).length ? localScope.reminders : arr(actionScope?.reminders);
+        const rawKey = getKey();
+        const wx = await groundWeather(question, { ...localScope, reminders, lang, now: now(), history }, { fetchImpl: weatherFetch ?? fetchImpl ?? globalThis.fetch, hasKey: typeof rawKey === 'string' && rawKey.trim() !== '' });
+        if (wx.local) return wx.local;
+        grounding = wx.block ?? '';
+      } catch {
+        grounding = ''; // silent healing: without the extra data Gemini simply answers
       }
     }
     let image = null;
@@ -1139,6 +1155,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
     } catch {
       /* the extra line is optional */
     }
+    if (grounding) context = [context, grounding].join('\n'); // the real forecast of the job, only for a question of judgement about the weather
     if (isObject(actionScope) || isObject(scope)) {
       try {
         context = [context, agendaContextLine(question, scope, actionScope, now())].filter(Boolean).join('\n');
