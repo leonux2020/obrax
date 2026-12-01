@@ -13,7 +13,6 @@
 import { InvoiceError, candidateText, geminiGenerate, GEMINI_LIMITS, parseImageDataUrl } from './gemini.js';
 import { getGeminiKey } from './geminiKey.js';
 import { DEFAULT_MODEL, FALLBACK_MODEL, thinkingFor } from './geminiRequests.js';
-import { baseOf } from './fx.js';
 import { dayOf, expensesTotal } from './ledger.js';
 import { EDIT_ACTION_TYPES, describeAction, extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
 import { computeBurnRate, computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js';
@@ -24,6 +23,7 @@ import { loadWorkers } from './workers.js';
 import { findNextWeatherEvent, weatherPlace } from './weather.js';
 import { EXTENDED_DAYS, FORECAST_DAYS, fetchExtendedWeather, readCardWeather, refreshCardWeathers } from './weatherService.js';
 import { WEATHER_WORDS as WEATHER_INTENT, composeWeatherAnswer, formatForecastForGrounding, parseWeatherQuery } from './copilotWeatherNlu.js'; // the weather brain: slots + local composition (pure)
+import { composeFinanceAnswer, composeFinanceSummary, flat, formatFinanceForGrounding, parseFinanceQuery, topExpenseRows } from './copilotFinanceNlu.js'; // the finance brain: slots + exact local composition + grounding (pure)
 
 export const COPILOT_LIMITS = Object.freeze({
   inputChars: 500, // what one message may hold
@@ -153,6 +153,8 @@ export function buildCopilotSystemPrompt(ctx, question, { hasImage = false, tone
 
 const isObject = (x) => x !== null && typeof x === 'object';
 const LOCAL_MAX_CHARS = 80; // a short, direct question; anything longer is not a metric lookup
+const FINANCE_OWNED = new Set(['tax_summary', 'cash_box', 'receivables', 'advances']); // facets the finance brain answers (or hands to Gemini): the older shortcut never does
+const FINANCE_MAX_CHARS = 240; // ...and a clear finance question of the new brain (copilotFinanceNlu.js): "cuánto me deben en Quincho y cuánto llevo cobrado hasta hoy" is still ONE lookup
 const WEATHER_MAX_CHARS = 240; // ...except the weather: a compound question ("cómo será el tiempo para quincho y cuáles son las temperaturas en los próximos 14 días") is still ONLY the forecast of a job
 const CUE = /\b(cuanto|cuanta|cuantos|cuantas|total|acumulad\w*|llevo|how much|so far|quanto|quanta|finora)\b/;
 const OPEN = /\b(redact\w*|escrib\w*|analiz\w*|resum\w*|explic\w*|por que|porque|compar\w*|recomien\w*|suger\w*|que hago|que opinas|consej\w*|correo|mensaje|email|informe|write|draft|analy[sz]e|explain|why|compare|summar\w*|scriv\w*|spieg\w*|perche)\b/;
@@ -188,26 +190,11 @@ export function detectQuestionLang(question, fallbackLang) {
   return fallbackLang === 'es' || fallbackLang === 'it' || fallbackLang === 'en' ? fallbackLang : 'en';
 }
 
-/** Typed text -> one short line without control characters or angle brackets (it travels inside a prompt: it cannot open a tag or a new section). */
-const flat = (v, max = 60) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
-
-/** YYYY-MM-DD of an expense: its printed date, else the day it was saved, else ''. */
-const expenseDay = (e) => (typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : Number(e.at) > 0 ? dayOf(Number(e.at)) : '');
-
 /**
  * The biggest expenses of a job, by amount (`baseOf`: the frozen base amount of a foreign line wins), as `{ concept, amount, date }`. Only amounts > 0 count (a discount
  * does not); a tie goes to the newest day, then to the input order. Junk never throws. `concept` is the description, else the supplier ('' when neither).
  */
-export function topExpenses(project, limit = 3) {
-  const rows = [];
-  (Array.isArray(project?.expenses) ? project.expenses : []).forEach((e, i) => {
-    if (!isObject(e)) return;
-    const cents = Math.round(baseOf(e) * 100);
-    if (cents > 0) rows.push({ concept: flat(e.description) || flat(e.supplier), cents, date: expenseDay(e), i });
-  });
-  rows.sort((a, b) => b.cents - a.cents || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) || a.i - b.i);
-  return rows.slice(0, Math.max(0, Math.floor(Number(limit)) || 0)).map((r) => ({ concept: r.concept, amount: r.cents / 100, date: r.date }));
-}
+export const topExpenses = (project, limit = 3) => topExpenseRows(project?.expenses, limit); // the reader of the expenses lives with the finance brain (copilotFinanceNlu.js)
 
 /** ONE line for Gemini with the top 3 expenses of the open job (exact figures for open questions about spending); '' when there are none. Safe inside a prompt. */
 const topExpensesLine = (project) => {
@@ -800,6 +787,9 @@ export function tryLocalCopilotAnswer(question, opts) {
     const compared = compareHealth(text, { project, projects, budget, when: Number.isFinite(now) ? now : Date.now(), lang });
     if (compared) return compared;
     if (!isObject(project) || !isObject(project.draft)) return NO;
+    // ANTI-HIJACK: what the finance brain owns (a period, a simulation, a grouping, an item, the IVA, the cash box, collections, advances) never gets the accumulated template
+    const fin = parseFinanceQuery(typed, { lang, now });
+    if (fin.isFinance && (fin.facet === 'complex' || fin.period || FINANCE_OWNED.has(fin.facet))) return NO;
 
     const burnAsked = BURN.test(text);
     const topAsked = BIGGEST.test(text) && !SPENT_DETAIL.test(text);
@@ -840,6 +830,71 @@ export function tryLocalCopilotAnswer(question, opts) {
   } catch {
     return NO; // silent healing: a shortcut that fails is just not a shortcut
   }
+}
+
+// ---- Sprint 16: the finance brain on the device ------------------------------------------------------------------------------------------------------
+// copilotFinanceNlu.js understands the question (slots) and composes the exact answer; this file only decides WHICH job it is about and WHEN to use it: before the older shortcut, never over
+// the domains that have their own handler (calls, weather, logbook, audit), never with a photo. Whatever it does not answer travels to Gemini with ONE verified <CUBRAX_FINANCE> block.
+
+const FINANCE_AGENDA_OWNED = new Set(['call', 'weather', 'nextwx', 'logbook', 'audit']);
+
+/** The job a finance question is about: { project, named } (project null = the portfolio), or null when two jobs share the name. Named > "cartera" > the open job > the job of the conversation > the portfolio. */
+function financeTarget(itext, opts, parsed) {
+  const ctx = scopeOf(itext, opts, parsed.scope === 'portfolio');
+  if (parsed.scope === 'portfolio') return { project: null, named: false };
+  if (ctx.named.length > 1) return null;
+  if (ctx.named.length === 1) return { project: ctx.named[0], named: ctx.open?.id !== ctx.named[0].id };
+  if (ctx.open) return { project: ctx.open, named: false };
+  const remembered = jobFromHistory(opts.history, ctx.list);
+  return { project: remembered, named: remembered !== null };
+}
+
+/** Everything a finance question needs: { parsed, ctx } or null when it is not a finance question (or belongs to another domain). */
+function financeContext(question, opts) {
+  const o = isObject(opts) ? opts : {};
+  const typed = clean(question, COPILOT_LIMITS.inputChars);
+  const text = fold(typed);
+  if (!text) return null;
+  const itext = intentText(typed);
+  const found = matchIntent(itext, o.history);
+  if (found && FINANCE_AGENDA_OWNED.has(found.intent)) return null;
+  const now = Number.isFinite(o.now) ? o.now : Date.now();
+  const lang = detectQuestionLang(typed, o.lang);
+  const parsed = parseFinanceQuery(typed, { lang, now });
+  if (!parsed.isFinance) return null;
+  const picked = financeTarget(itext, o, parsed);
+  const target = picked ?? { project: null, named: false }; // two jobs with one name: the verified portfolio goes to Gemini, no guess
+  const budgets = new Map(o.budgets instanceof Map ? o.budgets : []);
+  if (isObject(o.project) && typeof o.project.id === 'string' && Number.isFinite(o.budget) && !budgets.has(o.project.id)) budgets.set(o.project.id, o.budget); // the quote the panel already has
+  return { parsed, ambiguous: picked === null, ctx: { project: target.project, projects: arr(o.projects), lang, now, budgets, named: target.named } };
+}
+
+/**
+ * The finance brain's own answer: `{ handled: true, text, source: 'local' }` for the deterministic facets (the spending of a period, the biggest expense of a period, cash box, "disponible", IVA,
+ * collections, advances; one job or the portfolio BY CURRENCY), else `{ handled: false }`. Clear finance questions may be up to FINANCE_MAX_CHARS long. Pure and offline; it never throws.
+ * @param opts  { project (the open job), projects, budget, budgets (Map id -> quote total), now, lang, history, hasImage }
+ */
+export function tryLocalFinanceAnswer(question, opts) {
+  const NO = { handled: false };
+  try {
+    if (isObject(opts) && opts.hasImage) return NO;
+    const typed = clean(question, COPILOT_LIMITS.inputChars);
+    if (!typed || fold(typed).length > FINANCE_MAX_CHARS) return NO;
+    const fin = financeContext(question, opts);
+    if (!fin || fin.ambiguous) return NO;
+    const said = composeFinanceAnswer(fin.parsed, fin.ctx);
+    return said ? { handled: true, text: said, source: 'local' } : NO;
+  } catch {
+    return NO; // silent healing: a shortcut that fails is just not a shortcut
+  }
+}
+
+/** For a finance question that goes on to Gemini: the verified block of figures and the deterministic summary to say when there is no connection ('' / '' when it is not a finance question). */
+function financeGrounding(question, opts) {
+  const none = { block: '', summary: '' };
+  const fin = financeContext(question, opts);
+  if (!fin) return none;
+  return { block: formatFinanceForGrounding({ ...fin.ctx, parsed: fin.parsed }), summary: composeFinanceSummary(fin.ctx) };
 }
 
 /**
@@ -1108,6 +1163,8 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       // the direct metrics of the open job are answered right here: no key, no network
       const reminders = arr(localScope.reminders).length ? localScope.reminders : arr(actionScope?.reminders); // the agenda may live only in the action scope
       const localOpts = { ...localScope, reminders, lang, now: now(), history };
+      const money = tryLocalFinanceAnswer(question, localOpts); // the finance brain first: exact figures, 0 tokens
+      if (money.handled) return money.text;
       const local = tryLocalCopilotAnswer(question, localOpts);
       if (local?.handled) {
         if (local.pending) {
@@ -1135,6 +1192,15 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
         grounding = ''; // silent healing: without the extra data Gemini simply answers
       }
     }
+    let finance = { block: '', summary: '' }; // a finance question that reaches Gemini carries its verified figures (this turn only) and has a local summary for when there is no connection
+    if (!photo && isObject(scope)) {
+      try {
+        finance = financeGrounding(question, { ...scope, reminders: arr(scope.reminders).length ? scope.reminders : arr(actionScope?.reminders), lang, now: now(), history });
+      } catch {
+        finance = { block: '', summary: '' }; // silent healing: without the extra block Gemini simply answers
+      }
+      if (finance.summary && typeof navigator !== 'undefined' && navigator.onLine === false) return finance.summary; // no connection: the verified summary, not an error
+    }
     let image = null;
     if (photo) {
       image = parseImageDataUrl(photo); // a jpeg / png / webp data URL (the photo pipeline makes a jpeg); anything else never leaves the device
@@ -1156,6 +1222,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       /* the extra line is optional */
     }
     if (grounding) context = [context, grounding].join('\n'); // the real forecast of the job, only for a question of judgement about the weather
+    if (finance.block) context = [context, finance.block].join('\n'); // the verified finance figures, only for a finance question
     if (isObject(actionScope) || isObject(scope)) {
       try {
         context = [context, agendaContextLine(question, scope, actionScope, now())].filter(Boolean).join('\n');
@@ -1181,17 +1248,23 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
             }
           }
         : undefined;
-    const payload = await geminiGenerate({
-      bodyFor: (model) => buildChatRequest({ question, context, turns, model, image, guard: true, tone: voice, voiceMode: speaking }),
-      key,
-      fetchImpl: fetchImpl ?? globalThis.fetch, // looked up at the moment of the question, not when the app starts
-      signal,
-      models,
-      now,
-      onChunk: listener, // progressive words: only questions that reach the network get here (a local answer returned above)
-      attemptMs: GEMINI_LIMITS.attemptMs,
-      deadline: now() + GEMINI_LIMITS.totalMs,
-    });
+    let payload;
+    try {
+      payload = await geminiGenerate({
+        bodyFor: (model) => buildChatRequest({ question, context, turns, model, image, guard: true, tone: voice, voiceMode: speaking }),
+        key,
+        fetchImpl: fetchImpl ?? globalThis.fetch, // looked up at the moment of the question, not when the app starts
+        signal,
+        models,
+        now,
+        onChunk: listener, // progressive words: only questions that reach the network get here (a local answer returned above)
+        attemptMs: GEMINI_LIMITS.attemptMs,
+        deadline: now() + GEMINI_LIMITS.totalMs,
+      });
+    } catch (err) {
+      if (finance.summary && err instanceof InvoiceError && (err.code === 'network' || err.code === 'timeout')) return finance.summary; // the connection failed: the verified figures of the device are the answer
+      throw err;
+    }
     if (payload?.promptFeedback?.blockReason) throw new InvoiceError('unreadable');
     const answer = chatText(payload);
     if (!answer) throw new InvoiceError('unreadable');
