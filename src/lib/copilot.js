@@ -21,6 +21,8 @@ import { isClosed } from './projects.js';
 import { budgetOf, dayWord, daysBetween, dayStamp, detectProjectBlindSpots, formatBlindSpotQuestion, formatMoney, RISK_WORDS, weatherRiskOf } from './copilotAudit.js'; // the auditor reads the weather from the CACHE only: nothing here asks the network
 import { collectDirectoryContacts, findContactForCall, fold, sanitizeTelHref } from './copilotContacts.js';
 import { loadWorkers } from './workers.js';
+import { findNextWeatherEvent, weatherPlace } from './weather.js';
+import { fetchExtendedWeather, readCardWeather, refreshCardWeathers } from './weatherService.js';
 
 export const COPILOT_LIMITS = Object.freeze({
   inputChars: 500, // what one message may hold
@@ -214,30 +216,30 @@ const topExpensesLine = (project) => {
 const LOCAL_TEXT = {
   es: {
     top: 'Mayor gasto: {what}', noTop: 'Mayor gasto: aún no hay gastos registrados',
-    spent: 'Gastado: {spent}{pct}', pct: ' ({n} % del presupuesto)',
-    budget: 'Presupuesto: {budget} · Disponible: {left}', over: 'Presupuesto: {budget} · Excedido en {over}', noBudget: 'Presupuesto: falta registrar las medidas en CUBRAX para calcularlo',
+    spent: 'Gastado: {spent}{pct}', pct: ', el {n} % del presupuesto',
+    budget: 'Presupuesto de {budget}; te quedan {left}.', over: 'Presupuesto de {budget}, excedido en {over}.', noBudget: 'Presupuesto: falta registrar las medidas en CUBRAX para calcularlo',
     health: 'Salud de la obra: {score} % ({status}){factors}',
     status: { healthy: 'Saludable', watch: 'Atención', critical: 'Crítica' },
     factors: { overrun: 'presupuesto agotado', fast_burn: 'gasto por delante del plazo', negative_cash: 'caja negativa', overdue: 'plazo vencido', alerts: 'alertas abiertas' },
-    paceFull: 'Ritmo: {daily}/día · presupuesto para ~{days} d', paceDaily: 'Ritmo: {daily}/día', paceOver: 'Ritmo: presupuesto agotado', paceNone: 'Ritmo: sin datos suficientes (faltan fechas o gasto)',
+    paceFull: 'Ritmo de gasto: unos {daily} al día; el presupuesto alcanza para unos {days} días.', paceDaily: 'Ritmo de gasto: unos {daily} al día.', paceOver: 'Ritmo de gasto: el presupuesto ya está agotado.', paceNone: 'Ritmo de gasto: aún no hay datos suficientes, faltan fechas o gasto.',
   },
   en: {
     top: 'Biggest expense: {what}', noTop: 'Biggest expense: no expenses recorded yet',
-    spent: 'Spent: {spent}{pct}', pct: ' ({n} % of the budget)',
-    budget: 'Budget: {budget} · Available: {left}', over: 'Budget: {budget} · Exceeded by {over}', noBudget: 'Budget: record the measures in CUBRAX to calculate it',
+    spent: 'Spent: {spent}{pct}', pct: ', {n} % of the budget',
+    budget: 'Budget of {budget}; {left} left.', over: 'Budget of {budget}, exceeded by {over}.', noBudget: 'Budget: record the measures in CUBRAX to calculate it',
     health: 'Project health: {score} % ({status}){factors}',
     status: { healthy: 'Healthy', watch: 'Watch', critical: 'Critical' },
     factors: { overrun: 'budget used up', fast_burn: 'spending ahead of schedule', negative_cash: 'negative cash', overdue: 'past due date', alerts: 'open alerts' },
-    paceFull: 'Pace: {daily}/day · budget lasts ~{days} d', paceDaily: 'Pace: {daily}/day', paceOver: 'Pace: budget used up', paceNone: 'Pace: not enough data (dates or spending missing)',
+    paceFull: 'Spending pace: about {daily} a day; the budget lasts about {days} days.', paceDaily: 'Spending pace: about {daily} a day.', paceOver: 'Spending pace: the budget is already used up.', paceNone: 'Spending pace: not enough data yet, dates or spending are missing.',
   },
   it: {
     top: 'Maggiore spesa: {what}', noTop: 'Maggiore spesa: ancora nessuna spesa registrata',
-    spent: 'Speso: {spent}{pct}', pct: ' ({n} % del budget)',
-    budget: 'Budget: {budget} · Disponibile: {left}', over: 'Budget: {budget} · Superato di {over}', noBudget: 'Budget: registra le misure in CUBRAX per calcolarlo',
+    spent: 'Speso: {spent}{pct}', pct: ', il {n} % del budget',
+    budget: 'Budget di {budget}; restano {left}.', over: 'Budget di {budget}, superato di {over}.', noBudget: 'Budget: registra le misure in CUBRAX per calcolarlo',
     health: 'Salute del cantiere: {score} % ({status}){factors}',
     status: { healthy: 'In regola', watch: 'Attenzione', critical: 'Critico' },
     factors: { overrun: 'budget esaurito', fast_burn: 'spesa in anticipo sul tempo', negative_cash: 'cassa negativa', overdue: 'scadenza superata', alerts: 'avvisi aperti' },
-    paceFull: 'Ritmo: {daily}/giorno · budget per ~{days} gg', paceDaily: 'Ritmo: {daily}/giorno', paceOver: 'Ritmo: budget esaurito', paceNone: 'Ritmo: dati insufficienti (mancano date o spese)',
+    paceFull: 'Ritmo: circa {daily} al giorno; il budget basta per circa {days} giorni.', paceDaily: 'Ritmo: circa {daily} al giorno.', paceOver: 'Ritmo: il budget è già esaurito.', paceNone: 'Ritmo: dati ancora insufficienti, mancano date o spese.',
   },
 };
 const COMPARE_TEXT = {
@@ -294,6 +296,12 @@ const INTENTS = [
     es: /^(?:(?:por favor|oye|hey) )?(?:(?:llama(?:r|me)?|telefonea(?:r)?|telefonazo|comunicame|comunicarme)(?: (?:a|al|con))?|marcar? (?:a|al))(?= |$)/,
     it: /^(?:(?:per favore|ehi) )?(?:chiama(?:re|mi)?|telefona(?:re|mi)?)(?: (?:a|al|il|con|lo|la))?(?= |$)/,
     en: /^(?:(?:please|hey) )?(?:call|dial)(?: (?:up|to))?(?= |$)/,
+  }],
+  // "cuándo será la próxima lluvia": a WHEN / NEXT word + the phenomenon (the 7 cached days first, then up to 16 days online: see answerNextWeather and the agent)
+  ['nextwx', {
+    es: /\b(?:cuando|proxim[oa]s?)\b.*\b(?:llueve|llover|llovera|lloviendo|lluvias?|tormentas?|nieva|nevara|nieve|nevadas?|heladas?|hielo|calor|vientos?)\b/,
+    it: /\b(?:quando|prossim[oa])\b.*\b(?:piove|piovera|pioggia|temporal[ei]|nevica|nevichera|neve|gelo|gelata|caldo|vento)\b/,
+    en: /\b(?:when|next)\b.*\b(?:rains?|raining|rainy|storms?|thunderstorms?|snows?|frost|freeze|heat|hot|winds?|windy)\b/,
   }],
   ['audit', {
     es: /\b(que se me (esta )?pas(a|ando)|que me falta (por )?revisar|ves algo (raro|extrano)|puntos? ciegos?|revisa (esta |la |mi |mis |todas las )?(obra|obras|proyecto|proyectos))\b/,
@@ -471,6 +479,7 @@ function answerAlerts(lang, text, ctx, data) {
   const today = dayOf(data.when);
   const wxOnly = WEATHER_WORDS.test(text);
   const { signals, hasWeather } = collectAlerts(ctx, data, wxOnly ? 'weather' : '');
+  if (!signals.length && wxOnly && !hasWeather) data.pending = { type: 'weather', projectIds: ctx.scope.filter((p) => !isClosed(p) && p.id).slice(0, 3).map((p) => p.id) }; // the agent may refresh it ONCE (refreshCardWeathers)
   if (!signals.length) return wxOnly ? (hasWeather ? t.wxCalm : t.wxNone) : t.calm;
   return signals
     .slice(0, SPEAK_MAX)
@@ -490,9 +499,83 @@ function answerAgenda(found, text, opts, lang) {
   const ctx = scopeOf(text, opts, OTHER_SCOPE.test(text));
   const data = { reminders: opts.reminders, budget: opts.budget ?? null, when, weather: opts.weather, weatherByProject: opts.weatherByProject, weatherStorage: opts.weatherStorage };
   if (found.intent === 'audit') return { handled: true, text: answerAudit(found, text, opts, lang), source: 'local' };
+  if (found.intent === 'nextwx') return answerNextWeather(language, text, opts, ctx, when);
   const said =
     found.intent === 'reminders' ? answerReminders(language, ctx, data) : found.intent === 'logbook' ? answerLogbook(language, ctx, data) : answerAlerts(language, text, ctx, data);
-  return { handled: true, text: said, source: 'local' };
+  return { handled: true, text: said, source: 'local', ...(data.pending ? { pending: data.pending } : {}) };
+}
+
+// ---- 13A: "when is the next rain?" -------------------------------------------------------------------------------------------------------------------
+// The 7 cached days answer at once (never a fetch). When the phenomenon is not in them (or nothing is saved) the answer carries `pending: { type: 'extended', ... }`: the AGENT
+// (async, before Gemini) then looks up to 16 days with fetchExtendedWeather; without a connection the sentence below, honest about the 7 saved days, is the answer.
+const NEXTWX_TEXT = {
+  es: { found: 'El pronóstico marca {risk} {when} en {name}.', unseen: 'No veo {risk} en los 7 días guardados de {name}, y sin conexión no puedo mirar más allá.', none: 'No se ve {risk} en los próximos 16 días en {name}.', which: 'Dime de qué obra quieres saber el clima.' },
+  it: { found: 'Le previsioni indicano {risk} {when} a {name}.', unseen: 'Non vedo {risk} nei 7 giorni salvati per {name} e senza connessione non posso guardare oltre.', none: 'Non si vede {risk} nei prossimi 16 giorni a {name}.', which: 'Dimmi di quale cantiere vuoi sapere il meteo.' },
+  en: { found: 'The forecast shows {risk} {when} at {name}.', unseen: "I don't see {risk} in the 7 saved days for {name}, and I'm offline so I can't look further.", none: 'No {risk} is showing in the next 16 days at {name}.', which: 'Tell me which job you want the weather for.' },
+};
+// which phenomenon (the question already holds one of these words); rain when none of the others
+const NEXTWX_KINDS = [
+  ['storm', /\b(tormentas?|temporal\w*|storms?|thunder\w*)\b/],
+  ['snow', /\b(nieva|nieve|nevadas?|nevara|neve|nevica\w*|snows?)\b/],
+  ['frost', /\b(heladas?|hielo|gelo|gelata|frost|freeze)\b/],
+  ['heat', /\b(calor|caldo|heat|hot)\b/],
+  ['wind', /\b(vientos?|vento|winds?|windy)\b/],
+];
+
+/** The forecast of a job as the device has it: handed in (`weatherByProject[id]`, `weather` of the open job) else the FRESH cache. Never fetches. */
+function weatherReading(project, opts, when) {
+  const own = isObject(opts.weatherByProject) ? opts.weatherByProject[project.id] : null;
+  if (isObject(own)) return own;
+  if (isObject(opts.weather) && isObject(opts.project) && opts.project.id === project.id) return opts.weather;
+  try {
+    return readCardWeather(weatherPlace(project, project.draft?.regionCode), { storage: opts.weatherStorage ?? undefined, now: when });
+  } catch {
+    return null;
+  }
+}
+
+const upcomingDays = (days, today) => arr(days).filter((d) => isObject(d) && daysBetween(today, d.date) !== null && daysBetween(today, d.date) >= 0);
+
+function nextWeatherSentence(language, kind, name, event, today) {
+  const w = NEXTWX_TEXT[language];
+  const risk = RISK_WORDS[language][kind];
+  return event ? fill(w.found, { risk, when: dayWord(event.date, today, language) || event.date, name }) : fill(w.none, { risk, name });
+}
+
+function answerNextWeather(language, text, opts, ctx, when) {
+  const w = NEXTWX_TEXT[language];
+  const open = ctx.list.filter((p) => !isClosed(p));
+  const job = ctx.named[0] ?? ctx.open ?? (open.length === 1 ? open[0] : null);
+  if (!job) return { handled: true, source: 'local', text: w.which };
+  const kind = (NEXTWX_KINDS.find(([, rx]) => rx.test(text)) ?? ['rain'])[0];
+  const today = dayOf(when);
+  const name = nameOfProject(job) || '—';
+  const days = upcomingDays(weatherReading(job, opts, when)?.days, today);
+  const event = findNextWeatherEvent(days, kind);
+  if (event) return { handled: true, source: 'local', text: nextWeatherSentence(language, kind, name, event, today) };
+  const said = days.length ? fill(w.unseen, { risk: RISK_WORDS[language][kind], name }) : ALERT_TEXT[language].wxNone;
+  return { handled: true, source: 'local', text: said, pending: { type: 'extended', kind, language, projectId: job.id, name } };
+}
+
+/**
+ * What the agent does with a `pending` of the local answer, BEFORE Gemini: 'weather' = nothing saved for a 7-day question -> ONE refresh of the card reading (weatherService.refreshCardWeathers) and the
+ * same local question again; 'extended' = the phenomenon is not in the saved week -> fetchExtendedWeather (16 days). null = keep the local text (offline, a failure: it is already honest).
+ */
+async function resolvePending(pending, question, localOpts, { fetchImpl, now }) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null; // the device knows it has no network: nothing is even tried
+  const list = [...arr(localOpts.projects), ...(isObject(localOpts.project) ? [localOpts.project] : [])];
+  const byId = (id) => list.find((p) => isObject(p) && p.id === id);
+  const tools = { fetchImpl, storage: localOpts.weatherStorage ?? undefined, now };
+  if (pending.type === 'weather') {
+    await refreshCardWeathers(arr(pending.projectIds).map(byId).filter(Boolean).map((p) => weatherPlace(p, p.draft?.regionCode)), tools);
+    return tryLocalCopilotAnswer(question, { ...localOpts, now })?.text ?? null;
+  }
+  const project = byId(pending.projectId);
+  if (pending.type !== 'extended' || !project) return null;
+  const reading = await fetchExtendedWeather(weatherPlace(project, project.draft?.regionCode), tools);
+  if (!reading) return null;
+  const today = dayOf(now);
+  return nextWeatherSentence(pending.language, pending.kind, pending.name, findNextWeatherEvent(upcomingDays(reading.days, today), pending.kind), today);
 }
 
 // ---- 12C: "llama a…" (contacts of the device, a one-tap tel: card) ----------------------------------------------------------------------------------
@@ -614,11 +697,11 @@ export function tryLocalCopilotAnswer(question, opts) {
     const facts = {
       top: () => {
         const [big] = topExpenses(project, 1);
-        return big ? fill(w.top, { what: [big.concept, m(big.amount), big.date].filter(Boolean).join(' · ') }) : w.noTop;
+        return big ? fill(w.top, { what: [big.concept, m(big.amount), big.date].filter(Boolean).join(', ') }) : w.noTop;
       },
       spent: () => fill(w.spent, { spent: m(spent), pct: burn.spentPct === null ? '' : fill(w.pct, { n: Number(burn.spentPct.toFixed(1)) }) }),
       budget: () => (total === null ? w.noBudget : spent > total ? fill(w.over, { budget: m(total), over: m(spent - total) }) : fill(w.budget, { budget: m(total), left: m(total - spent) })),
-      health: () => fill(w.health, { score: health.score, status: w.status[health.status], factors: health.factors.length ? ` · ${health.factors.map((f) => w.factors[f] ?? f).join(', ')}` : '' }),
+      health: () => fill(w.health, { score: health.score, status: w.status[health.status], factors: health.factors.length ? `; ${health.factors.map((f) => w.factors[f] ?? f).join(', ')}` : '' }),
       pace: () =>
         burn.pace === 'overrun' ? w.paceOver : burn.dailyBurn !== null && burn.daysToBudgetZero !== null ? fill(w.paceFull, { daily: m(burn.dailyBurn), days: burn.daysToBudgetZero }) : burn.dailyBurn !== null ? fill(w.paceDaily, { daily: m(burn.dailyBurn) }) : w.paceNone,
     };
@@ -830,8 +913,9 @@ function safeCallCard(c) {
  * @param getActionScope  () => { projects, reminders, activeProjectId } (or null): enables the safe actions (a clear command is PROPOSED on the device, nothing is applied here);
  *                        without it the scope of `getLocalScope` is used. The reply is then a string, or { text, source, proposedAction, preview } when there is a proposal.
  * @param fetchImpl   injectable fetch (tests)
+ * @param weatherFetch  the fetch of the weather lookups ("next rain" up to 16 days, a 7-day refresh); defaults to `fetchImpl`, then to the global one
  */
-export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiKey, fetchImpl, models = COPILOT_MODELS, now = Date.now, getLocalScope = null, getActionScope = null, tone, voiceMode } = {}) {
+export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiKey, fetchImpl, models = COPILOT_MODELS, now = Date.now, getLocalScope = null, getActionScope = null, tone, voiceMode, weatherFetch } = {}) {
   return async (text, { history = [], signal, image: photo = null, lang, onChunk } = {}) => {
     const question = clean(text, COPILOT_LIMITS.inputChars);
     if (!question && !photo) return '';
@@ -864,8 +948,21 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
     if (!photo && isObject(scope)) {
       // the direct metrics of the open job are answered right here: no key, no network
       const reminders = arr(scope.reminders).length ? scope.reminders : arr(actionScope?.reminders); // the agenda may live only in the action scope
-      const local = tryLocalCopilotAnswer(question, { ...scope, reminders, lang, now: now() });
-      if (local?.handled) return local.text;
+      const localOpts = { ...scope, reminders, lang, now: now() };
+      const local = tryLocalCopilotAnswer(question, localOpts);
+      if (local?.handled) {
+        if (local.pending) {
+          // a weather question the device could not finish by itself: one lookup, before (and instead of) Gemini; a failure keeps the honest local sentence
+          let more = null;
+          try {
+            more = await resolvePending(local.pending, question, localOpts, { fetchImpl: weatherFetch ?? fetchImpl ?? globalThis.fetch, now: localOpts.now });
+          } catch {
+            more = null;
+          }
+          return more || local.text;
+        }
+        return local.text;
+      }
     }
     let image = null;
     if (photo) {

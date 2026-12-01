@@ -17,6 +17,8 @@ export const WIND_ALERT_KMH = 30; // strictly above: a danger for work at height
 export const CARD_WEATHER_KEY = 'cp.wxcards.v1';
 export const CARD_WEATHER_MAX = 40;
 export const FORECAST_DAYS = 7;
+export const EXTENDED_DAYS = 16; // Open-Meteo's longest forecast: asked only on demand ("when is the next rain?"), never for the cards
+export const EXTENDED_WEATHER_KEY = 'cp.wxext.v1'; // its own map: the 7-day cards never see (or pay for) the 16-day reading
 const DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max';
 const MPH_REGIONS = new Set(['US', 'GB']); // the only markets that read wind in mph
 const KMH_PER_MPH = 1.609344;
@@ -47,12 +49,12 @@ const believable = (n, lo, hi) => typeof n === 'number' && Number.isFinite(n) &&
 
 const inRange = (n, lo, hi) => (believable(n, lo, hi) ? n : null);
 
-/** Open-Meteo's `daily` (parallel arrays) -> up to 7 `{ date, code, sky, tMax, tMin, rainMm, rainProb, windMax }`; [] when it is missing or garbage. */
-export function parseForecastDays(daily) {
+/** Open-Meteo's `daily` (parallel arrays) -> up to `maxDays` (7 by default) `{ date, code, sky, tMax, tMin, rainMm, rainProb, windMax }`; [] when it is missing or garbage. */
+export function parseForecastDays(daily, maxDays = FORECAST_DAYS) {
   const time = Array.isArray(daily?.time) ? daily.time : [];
   const at = (key, i) => (Array.isArray(daily[key]) ? daily[key][i] : undefined);
   const days = [];
-  for (let i = 0; i < time.length && days.length < FORECAST_DAYS; i += 1) {
+  for (let i = 0; i < time.length && days.length < maxDays; i += 1) {
     if (typeof time[i] !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(time[i])) continue;
     const code = inRange(at('weather_code', i), 0, 99);
     days.push({
@@ -79,22 +81,22 @@ function shape(raw, at, cached, stale = false) {
 }
 
 // ---- cache ------------------------------------------------------------------------------------------------------------------------------
-function readMap(storage) {
+function readMap(storage, storageKey = CARD_WEATHER_KEY) {
   try {
-    const v = JSON.parse(storage?.getItem(CARD_WEATHER_KEY) || 'null');
+    const v = JSON.parse(storage?.getItem(storageKey) || 'null');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
     return {};
   }
 }
 
-function writeEntry(storage, key, entry) {
+function writeEntry(storage, key, entry, storageKey = CARD_WEATHER_KEY) {
   try {
-    const map = readMap(storage);
+    const map = readMap(storage, storageKey);
     map[key] = entry;
     const keys = Object.keys(map);
     if (keys.length > CARD_WEATHER_MAX) for (const k of keys.sort((a, b) => (map[a].at || 0) - (map[b].at || 0)).slice(0, keys.length - CARD_WEATHER_MAX)) delete map[k];
-    storage?.setItem(CARD_WEATHER_KEY, JSON.stringify(map));
+    storage?.setItem(storageKey, JSON.stringify(map));
   } catch {
     /* full or blocked storage: the reading is just not remembered */
   }
@@ -207,4 +209,42 @@ export function fetchCardWeather(place, { fetchImpl = globalThis.fetch, storage 
   } catch {
     return Promise.resolve(null);
   }
+}
+
+// ---- on demand: up to 16 days -----------------------------------------------------------------------------------------------------------------
+/**
+ * The 16-day forecast of a place `{ days, at, cached }` (`days`: parseForecastDays with 16 days, today first) or null. ONE request on demand (the geocoding of the place is
+ * reused from the card cache when it is there), 6 s timeout, kept for 3 h in its own map (`cp.wxext.v1`). Offline, a failure, garbage or a place without a name: null, never an error.
+ */
+export async function fetchExtendedWeather(place, { fetchImpl = globalThis.fetch, storage = globalThis.localStorage, now = Date.now(), timeoutMs = WEATHER_TIMEOUT_MS, online = true } = {}) {
+  try {
+    if (!place) return null;
+    const e = readMap(storage, EXTENDED_WEATHER_KEY)[place.key];
+    if (e && Number.isFinite(e.at) && now - e.at >= 0 && now - e.at < WEATHER_TTL_MS && Array.isArray(e.days) && e.days.length) return { days: e.days.slice(0, EXTENDED_DAYS), at: e.at, cached: true };
+    if (!online || typeof fetchImpl !== 'function') return null;
+    let { lat, lng } = place;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      const known = [readMap(storage, EXTENDED_WEATHER_KEY)[place.key], readMap(storage)[place.key]].find((x) => x && Number.isFinite(x.lat) && Number.isFinite(x.lng));
+      if (known) ({ lat, lng } = known); // the city was already resolved by a card: skip the geocoding call
+      else {
+        const hit = await geocodePlace(place, { fetchImpl, timeoutMs });
+        if (!hit) return null;
+        lat = round(hit.lat, 2);
+        lng = round(hit.lng, 2);
+      }
+    }
+    const q = new URLSearchParams({ latitude: String(lat), longitude: String(lng), daily: DAILY, forecast_days: String(EXTENDED_DAYS), wind_speed_unit: 'kmh', timezone: 'auto' });
+    const data = await getJson(fetchImpl, `${FORECAST_URL}?${q}`, timeoutMs);
+    const days = parseForecastDays(data?.daily, EXTENDED_DAYS);
+    if (!days.length) return null;
+    writeEntry(storage, place.key, { days, at: now, lat, lng }, EXTENDED_WEATHER_KEY);
+    return { days, at: now, cached: false };
+  } catch {
+    return null;
+  }
+}
+
+/** ONE refresh of the card reading of several places (what a "how is the weather?" question does when nothing is saved): each place goes through fetchCardWeather (cache first, shared requests, 2 at a time). Resolves the readings (null where there is none); never throws. */
+export function refreshCardWeathers(places, opts) {
+  return Promise.all((Array.isArray(places) ? places : []).map((place) => fetchCardWeather(place, opts)));
 }

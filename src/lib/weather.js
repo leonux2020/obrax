@@ -194,6 +194,30 @@ export function analyzeWeatherAlerts(weather) {
   return { level: alerts.length ? alerts[0].severity : 'ok', alerts };
 }
 
+// "when is the next rain?": what counts as the phenomenon on one day. Everything but rain is the very rule of analyzeWeatherAlerts (any severity); rain is more
+// sensitive than an alert (a question about the next rain wants the first wet day, not the first one that stops the work): rainy / stormy sky, >= 2 mm or >= 50 %.
+const EVENT_TESTS = {
+  rain: (x) => x.sky === 'rain' || x.sky === 'storm' || (num(x.rainMm) !== null && x.rainMm >= 2) || (num(x.rainProb) !== null && x.rainProb >= 50),
+  ...Object.fromEntries(['storm', 'snow', 'frost', 'heat', 'wind'].map((kind) => [kind, (x) => RULES[kind](x)[0] !== null])),
+};
+export const WEATHER_EVENTS = Object.freeze(Object.keys(EVENT_TESTS));
+
+/**
+ * The FIRST day of a forecast (`days`: the `{ date, code, sky, tMax, tMin, rainMm, rainProb, windMax }` of parseForecastDays, today first) that has the phenomenon asked:
+ * 'rain' | 'storm' | 'snow' | 'frost' | 'heat' | 'wind'. `{ kind, date, dayOffset }` (dayOffset = the position in the list) or null (not in that forecast, an unknown kind, junk).
+ * Pure and offline.
+ */
+export function findNextWeatherEvent(days, kind) {
+  const test = typeof kind === 'string' && Object.prototype.hasOwnProperty.call(EVENT_TESTS, kind) ? EVENT_TESTS[kind] : null;
+  if (!test) return null;
+  const list = Array.isArray(days) ? days : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const d = list[i];
+    if (d && typeof d === 'object' && test(d)) return { kind, date: typeof d.date === 'string' ? d.date : null, dayOffset: i };
+  }
+  return null;
+}
+
 /**
  * A short, capitalized weekday ("Lun", "Mon", "Mar") for a 'YYYY-MM-DD' date in the language of the app, with Intl (no dependencies).
  * '' for anything that is not a real calendar date; an unknown language falls back to English. Never throws. (The date is read as UTC: the

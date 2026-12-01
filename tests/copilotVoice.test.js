@@ -39,9 +39,9 @@ describe('cleanTextForSpeech', () => {
 
 describe('cleanTextForSpeech: phonetic safety net by language (no robotic readings)', () => {
   it('the criterion of the lot, in es / it / en', () => {
-    expect(cleanTextForSpeech('Salud 100/100 en 20 m² por 50000 CLP', 'es')).toBe('Salud 100% en 20 metros cuadrados por 50000 pesos');
-    expect(cleanTextForSpeech('Salute 100/100 in 20 m² per 50000 CLP', 'it')).toBe('Salute 100% in 20 metri quadri per 50000 pesos');
-    expect(cleanTextForSpeech('Health 100/100 in 20 m² for 50000 CLP', 'en')).toBe('Health 100% in 20 square meters for 50000 pesos');
+    expect(cleanTextForSpeech('Salud 100/100 en 20 m² por 50000 CLP', 'es')).toBe('Salud 100% en 20 metros cuadrados por cincuenta mil pesos');
+    expect(cleanTextForSpeech('Salute 100/100 in 20 m² per 50000 CLP', 'it')).toBe('Salute 100% in 20 metri quadri per cinquantamila pesos');
+    expect(cleanTextForSpeech('Health 100/100 in 20 m² for 50000 CLP', 'en')).toBe('Health 100% in 20 square meters for fifty thousand pesos');
   });
   it('without a language it is Spanish (backwards compatible); junk languages never throw', () => {
     expect(cleanTextForSpeech('Salud 80/100 en 5 m2')).toBe('Salud 80% en 5 metros cuadrados');
@@ -66,9 +66,9 @@ describe('cleanTextForSpeech: phonetic safety net by language (no robotic readin
     expect(cleanTextForSpeech('item2 y team3 y m22', 'es')).toBe('item2 y team3 y m22'); // not inside other words
   });
   it('CLP and EUR (words only, whole words)', () => {
-    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'es')).toBe('50000 pesos y 30 euros');
-    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'en')).toBe('50000 pesos y 30 euros');
-    expect(cleanTextForSpeech('50000 CLP e 30 EUR', 'it')).toBe('50000 pesos e 30 euro');
+    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'es')).toBe('cincuenta mil pesos y treinta euros');
+    expect(cleanTextForSpeech('50000 CLP y 30 EUR', 'en')).toBe('fifty thousand pesos y thirty euros');
+    expect(cleanTextForSpeech('50000 CLP e 30 EUR', 'it')).toBe('cinquantamila pesos e trenta euro');
     expect(cleanTextForSpeech('la CLPX y EURO', 'es')).toBe('la CLPX y EURO');
   });
   it('>=, <=, ≈ and ~ before a number are spoken naturally (they used to be dropped or read as symbols)', () => {
