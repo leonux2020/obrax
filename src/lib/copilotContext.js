@@ -32,6 +32,7 @@ export const CONTEXT_CLOSE = '</CUBRAX_DATA>';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const money = (n) => (Number.isFinite(Number(n)) ? Math.round(Number(n) * 100) / 100 : null);
+const money4 = (n) => (Number.isFinite(Number(n)) ? Math.round(Number(n) * 10000) / 10000 : null); // a rate (0.1925) keeps four decimals
 /** Typed text -> one bounded line without control characters or angle brackets. */
 const clip = (v, max) =>
   typeof v === 'string' || typeof v === 'number'
@@ -120,8 +121,10 @@ function projectDetail(project, { draft = false, now, limits }) {
     workType: project.workType,
     market: region ? { country: region.code, currency: region.currency, taxName: region.taxName, taxRate: region.taxRate } : null,
     quoteFrozenOrSigned: d.frozen === true || Boolean(d.signature) || null,
+    // `market.taxRate` is what the COUNTRY charges; the budget carries the rate APPLIED to this job (the one of the quote: 0 = exempt, 0.1 = reduced), so a job
+    // without tax is never read as a 19 % one. subtotal is the net value, total = subtotal + tax.
     budget: q
-      ? prune({ materials: money(q.materials), labor: money(q.labor), transport: money(q.transport), machinery: money(q.machinery), contingency: money(q.contingency), profit: money(q.profit), subtotal: money(q.subtotal), tax: money(q.tax), total: budget, siteDays: result.siteDays })
+      ? prune({ materials: money(q.materials), labor: money(q.labor), transport: money(q.transport), machinery: money(q.machinery), contingency: money(q.contingency), profit: money(q.profit), subtotal: money(q.subtotal), appliedTaxRate: money4(q.taxRate), appliedTaxPct: money(q.taxRate * 100), taxExempt: q.taxRate === 0, tax: money(q.tax), total: budget, siteDays: result.siteDays })
       : 'sin presupuesto válido todavía (faltan medidas)',
     financeSettingsPct: d.finance ? prune({ labor: d.finance.labor, transport: d.finance.transport, contingency: d.finance.contingency, profit: d.finance.profit, tax: d.finance.tax }) : null,
     partidas,

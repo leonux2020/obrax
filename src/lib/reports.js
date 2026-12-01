@@ -87,6 +87,10 @@ export function clientBreakdownRows(q, region) {
 /** Client-facing budget. */
 export function buildClientModel({ draft, result, company, region, t, num, date }) {
   const q = result.quote;
+  // The totals read top to bottom: value WITHOUT tax (the chapters above add up to it) -> the tax -> the total WITH tax. A rate of 0 (exempt) prints no "0 %"
+  // line: an "exempt" note instead, and the total is said to be without tax.
+  const exempt = !(q.taxRate > 0);
+  const taxName = region.taxName;
   return {
     kind: 'client',
     heading: t('com.heading'),
@@ -104,11 +108,12 @@ export function buildClientModel({ draft, result, company, region, t, num, date 
       description: scopeText(p, t, num),
       amount: q.partidas[k].amount,
     })),
-    subtotalLabel: t('com.subtotalNet'),
+    subtotalLabel: t('com.subtotalExTax', { name: taxName }),
     subtotal: q.subtotal,
-    taxLabel: t('com.taxLine', { name: region.taxName, rate: num(q.taxRate * 100) }),
+    taxExempt: exempt,
+    taxLabel: exempt ? t('com.taxExempt', { name: taxName }) : t('com.taxLine', { name: taxName, rate: num(q.taxRate * 100) }),
     tax: q.tax,
-    totalLabel: t('com.total'),
+    totalLabel: exempt ? t('com.totalExTax', { name: taxName }) : t('com.totalInclTax', { name: taxName }),
     total: q.total,
     validity: t('com.valid'),
     // Opt-in aggregate breakdown: totals that add up to the net subtotal. Never stores / unit prices.
@@ -156,7 +161,7 @@ export function clientSummaryText(model, money, appName) {
     ...model.chapters.map((c) => `${c.title}: ${money(c.amount)}`),
     '',
     `${model.subtotalLabel}: ${money(model.subtotal)}`,
-    `${model.taxLabel}: ${money(model.tax)}`,
+    model.taxExempt ? model.taxLabel : `${model.taxLabel}: ${money(model.tax)}`,
     `${model.totalLabel}: ${money(model.total)}`,
   ]
     .filter((l) => l !== null)

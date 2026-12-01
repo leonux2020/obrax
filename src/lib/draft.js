@@ -2,6 +2,7 @@
 // Anything read from localStorage is treated as untrusted input.
 
 import { REGIONS, LANGS, getRegion } from './regions.js';
+import { TAX_LIMITS, normalizeTaxPct } from './countryPacks.js';
 import { TASKS, TASK_IDS, WASTE_LIMITS, defaultDims, pickOption } from './tasks.js';
 import { MATERIAL_IDS } from './catalog.js';
 import { MAX_PRICE } from './pricing.js';
@@ -26,7 +27,7 @@ export const FINANCE_LIMITS = Object.freeze({
   contingency: { min: 0, max: 30, step: 1, default: 0 }, // Imprevistos: % over direct costs (0 keeps every older quote identical)
   profit: { min: 0, max: 100, step: 1, default: 0 }, // Utilidad: % over direct costs + contingency
 });
-export const TAX_LIMITS = Object.freeze({ min: 0, max: 50, decimals: 2 });
+export { TAX_LIMITS }; // (declared with the Country Packs, which decide what a market may carry)
 export const MAX_PARTIDAS = 30;
 export const MODES = Object.freeze(['quick', 'project']);
 
@@ -205,10 +206,9 @@ export function normalizeDraft(obj, regionCode) {
     finance[k] = coerceNumber(obj.finance?.[k], { min: lim.min, max: lim.max, decimals: 0, fallback: null });
     if (finance[k] === null) finance[k] = lim.default;
   }
-  // Tax rate is only user-adjustable where there is no single national rate (US, CA, BR).
-  finance.tax = region.taxEditable
-    ? coerceNumber(obj.finance?.tax, { ...TAX_LIMITS, fallback: null })
-    : null;
+  // Tax percentage: null = the official rate (or the one sealed in the capsule); otherwise only what the Country Pack allows: 0 (exempt) everywhere,
+  // the reduced rates of the pack (Italy 10 / 4) and any number of TAX_LIMITS where there is no single national rate (US, CA, BR).
+  finance.tax = normalizeTaxPct(regionCode, coerceNumber(obj.finance?.tax, { ...TAX_LIMITS, fallback: null }));
 
   const chainId =
     obj.chainId === 'best' || region.chains.some((c) => c.id === obj.chainId) ? obj.chainId : 'best';

@@ -423,12 +423,20 @@ export async function renderClientPdf(model, { money, logo = null, appName = 'CU
   const line = (label, value, bold = false) => {
     w.font(bold ? 'bold' : 'normal', 10);
     w.color(C.text);
-    w.text(label, bx, w.y + 4.5, { maxWidth: 40 });
+    w.text(label, bx, w.y + 4.5, { maxWidth: 52 });
     w.text(value, bx + boxW, w.y + 4.5, { align: 'right' });
     w.y += 7;
   };
+  // value WITHOUT tax -> the tax -> total WITH tax. Exempt (rate 0): no "0 %" row, a note without an amount, and the total is the one without tax
   line(model.subtotalLabel, money(model.subtotal));
-  line(model.taxLabel, money(model.tax));
+  if (model.taxExempt) {
+    w.font('italic', 9);
+    w.color(C.muted);
+    w.text(model.taxLabel, bx, w.y + 4.5, { maxWidth: boxW });
+    w.y += 7;
+  } else {
+    line(model.taxLabel, money(model.tax));
+  }
   w.doc.setFillColor(...C.accent);
   w.doc.rect(bx - 4, w.y, boxW + 8, 11, 'F');
   w.font('bold', 12);

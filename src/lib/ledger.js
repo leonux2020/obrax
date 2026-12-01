@@ -8,7 +8,8 @@
 
 import { sanitizeText } from './sanitize.js';
 import { toCoord } from './geoDistance.js';
-import { getRegion, taxRateFor } from './regions.js';
+import { taxRateFor } from './countryPacks.js';
+import { getRegion } from './regions.js';
 import { FX_SOURCES, baseOf, isoOf, normalizeRate } from './fx.js';
 
 export const LEDGER_LIMITS = Object.freeze({ payments: 200, advances: 200, discounts: 200, expenses: 500, logbook: 500, maxAmount: 1e12, noteChars: 80, logChars: 2000 });
@@ -457,10 +458,10 @@ export const projectMarket = (project) => {
 /** Real cash of ONE project: Σ client payments - Σ expenses - Σ worker advances. */
 export const projectLiquidity = (project) => liquidity(arr(project?.payments), arr(project?.expenses), arr(project?.advances));
 
-/** Tax rate applied to ONE project (the market's, or the one the contractor set where it is editable): 0.19 = 19 %. */
+/** Tax rate applied to ONE project, THE one of its quote (0.19 = 19 %, 0 = exempt): its own percentage if it has one, else the rate sealed in its capsule, else the market's. */
 export function projectTaxRate(project) {
   const region = getRegion(project?.draft?.regionCode);
-  return region ? taxRateFor(region, project?.draft?.finance) : 0;
+  return region ? taxRateFor(region, project?.draft?.finance, project?.draft?.capsule?.tax?.rate ?? null) : 0;
 }
 
 /**

@@ -5,7 +5,8 @@
 // User manual corrections always win over the reference price.
 
 import { CATALOG } from './catalog.js';
-import { getRegion, taxRateFor } from './regions.js';
+import { getRegion } from './regions.js';
+import { taxRateFor } from './countryPacks.js';
 import { liveMaterial, savedMaterial } from './priceBook.js';
 import { baseUsd } from './baseCatalog.js';
 

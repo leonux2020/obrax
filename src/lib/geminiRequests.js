@@ -87,7 +87,7 @@ export const KINDS = Object.freeze(['invoice', 'receipt', 'prices']);
 // and to look for current shelf prices at its main local construction retailers (the region's own chains are listed).
 // Whatever it returns is only a suggestion: the user's own saved prices always win (see priceBook.js / priceFeed.js).
 export const PRICES_QUOTER_RULE =
-  'Debes actuar como un cotizador experto. Identifica el país ({country_code}) y busca en internet los precios minoristas vigentes en los principales proveedores locales de construcción (ej. Chile: Sodimac/Easy; México: Home Depot/Cemex; España: Leroy Merlin/Bricomart). Devuelve el precio de mercado más reciente y realista posible, evitando promedios históricos obsoletos.';
+  'Debes actuar como un cotizador experto. Identifica el país ({country_code}) y busca en internet los precios minoristas vigentes en los principales proveedores locales de construcción (ej. Chile: Sodimac/Easy; México: Home Depot/Cemex; España: Leroy Merlin/Bricomart). Devuelve el precio de mercado más reciente y realista posible, evitando promedios históricos obsoletos. Los precios unitarios deben ser NETOS (sin IVA ni impuesto al consumidor / excluding consumer sales tax): si la referencia de la tienda minorista incluye IVA o impuesto al consumidor, devuelve el valor neto (precio / (1 + taxRate)), porque CUBRAX aplica el impuesto una sola vez al cerrar el presupuesto.';
 
 /**
  * The ids the client does NOT want priced (its user's own nearby suppliers already cover them): validated against the
@@ -112,7 +112,7 @@ export function buildPricesPrompt(regionCode, { grounded = false, skip = null } 
     `País: ${region.name.en} (${region.code}). Moneda: ${region.currency}.${retailers ? ` Proveedores locales de referencia en este país: ${retailers}.` : ''}`,
     `MERCADO OBJETIVO = ${region.name.en} (${region.code}), elegido para este proyecto. Busca SOLO en minoristas de ese país (p. ej. ${retailers || 'sus cadenas locales'}), sin importar el idioma en que el usuario ve la aplicación ni el país donde se encuentre. No uses precios de otros países.`,
     `You estimate the CURRENT retail prices of construction materials and the daily rental of site machinery in ${region.name.en} (${region.code}), as a shop shelf of those local retailers shows them today.`,
-    `Prices are in ${region.currency} and include the usual consumer taxes. Prefer the most recent price you can find over any historical average.`,
+    `Prices are in ${region.currency} and must be NET unit prices, excluding ${region.taxName} (${Math.round(region.taxRate * 10000) / 100}%) and any other consumer tax: when a retail shelf price includes it, return price / (1 + taxRate) (here price / ${Math.round((1 + region.taxRate) * 10000) / 10000}). CUBRAX adds the tax once, when it closes the quote, so a price with tax included would be taxed twice. Prefer the most recent price you can find over any historical average.`,
     'Return ONLY JSON that follows the response schema: one entry per id below, with a plain number (no symbols, no thousands separators).',
     'If you do not know a product, leave it out: never invent ids and never return zero.',
     '',
