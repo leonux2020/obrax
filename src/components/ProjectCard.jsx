@@ -6,7 +6,7 @@ import { marketBucket } from '../lib/pricing.js';
 import { getRegion } from '../lib/regions.js';
 import { useProjectBook } from '../lib/usePrices.js';
 import { hasRentalDue } from '../lib/ledger.js';
-import { isClosed, projectClient, projectLevel, projectTitle } from '../lib/projects.js';
+import { isClosed, projectClient, projectLevel, projectPlaceLabel, projectTitle } from '../lib/projects.js';
 import { LEVEL_COLOR, levelDetail } from './levelStyle.js';
 import Hourglass from './Hourglass.jsx';
 import { MapPinIcon } from './workspace/icons.jsx';
@@ -43,8 +43,8 @@ export default function ProjectCard({ project, now, onOpen, weatherOpts = null }
 
   const title = projectTitle(project) || t('proj.untitled');
   const client = projectClient(project);
-  // the place of the job, to recognise it at a glance: the city / region typed in the project, else the label of its saved point (never bare coordinates)
-  const place = String(project.cityOrRegion || project.location?.label || '').trim();
+  // the place of the job, to recognise it at a glance: the label of its saved point, else the city / region typed in the project (never bare coordinates)
+  const place = projectPlaceLabel(project);
 
   return (
     <li>

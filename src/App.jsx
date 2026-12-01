@@ -12,6 +12,7 @@ import { getRegion, LANGS, REGIONS } from './lib/regions.js';
 import { wipeLocalData } from './lib/session.js';
 import { adoptCompany, cleanBudgetModel, cleanCityOrRegion, cleanWorkType, documentCompany, isClosed, modeForBudget, newExtension, newProject, projectTitle, toDayString } from './lib/projects.js';
 import { normalizeLocation } from './lib/ledger.js';
+import { HealLocationContext, applyHealedLocation } from './lib/useGeoHealing.js';
 import { detectCurrentRegion, languageFor } from './lib/geo.js';
 import { sanitizeText } from './lib/sanitize.js';
 import {
@@ -595,7 +596,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       if (mode !== draft.mode && (mode === 'project' || draft.partidas.length <= 1)) {
         draft = { ...draft, mode, partidas: mode === 'quick' ? (draft.partidas.length ? draft.partidas.slice(0, 1) : [newPartida('slab')]) : draft.partidas, step: mode === 'project' ? 1 : 0 };
       }
-      draft = { ...draft, project: { name: sanitizeText(f.name, 60).trim(), client: sanitizeText(f.client, 60).trim() } };
+      draft = { ...draft, project: { ...draft.project, name: sanitizeText(f.name, 60).trim(), client: sanitizeText(f.client, 60).trim() } };
       const { workType: _w, budgetModel: _b, ...rest } = p;
       const workType = cleanWorkType(f.workType);
       return syncDates({
@@ -672,6 +673,19 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     [activeId]
   );
 
+  // The silent healing of a job typed by hand (city, no point) found its point: save it ONCE, only if the job still exists, still has no point and its city is still the one looked up.
+  const healLocation = useCallback(
+    (id, location) =>
+      setProjects((list) =>
+        list.map((p) => {
+          if (p.id !== id) return p;
+          const next = applyHealedLocation(p, location);
+          return next === p ? p : recalculateProjectTotals({ ...next, updatedAt: nextStamp(p.updatedAt) }, { at: next.draft?.capsule ? Date.now() : 1 });
+        })
+      ),
+    [setProjects]
+  );
+
   // "Crear extensión": a NEW phase of a finished job (same client, place and market, no items), linked by parentId.
   const createExtension = (parent) => {
     if (projectLimitReached(projects?.length ?? 0, pro)) {
@@ -701,7 +715,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         // the market of the job (flag, currency, tax, prices) follows the country picked in its settings; the app language does not move
         ...(REGIONS[fields.regionCode] ? withMarket(project.draft, fields.regionCode) : project.draft),
         frozen: fields.unfreeze ? null : project.draft.frozen,
-        project: { name: sanitizeText(fields.name, 60).trim(), client: sanitizeText(fields.client, 60).trim() },
+        project: { ...project.draft.project, name: sanitizeText(fields.name, 60).trim(), client: sanitizeText(fields.client, 60).trim() }, // the rest (clientPhone) is kept
       },
     })); // the Cronograma, when it has dates, owns the project's two dates
     if (REGIONS[fields.regionCode] && fields.regionCode !== project.draft.regionCode && !quoteLock(project.draft)) pushToast({ key: 'ws.market.done', tone: 'ok' });
@@ -1356,6 +1370,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         <Login onLogin={signIn} />
       ) : (
         <CopilotActionsContext.Provider value={copilotActions}>
+          <HealLocationContext.Provider value={healLocation}>
           {desktop ? (
             <DesktopLayout
               banner={<Header pwa={pwa} />}
@@ -1387,6 +1402,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
               {showNav && <BottomNav active={navActive} onProjects={() => setTab('projects')} onAccounting={() => setTab('accounting')} onCopilot={() => setTab('copilot')} onSettings={() => setTab('settings')} />}
             </>
           )}
+          </HealLocationContext.Provider>
 
           {sheet?.type === 'editDraft' && draftProject && <ProjectSheet project={draftProject} draftMode onSave={applyDraftFields} onClose={() => setSheet(null)} />}
           {editing && (

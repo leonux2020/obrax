@@ -3,8 +3,7 @@ import { useI18n } from '../lib/i18n.jsx';
 import { useConfirm } from './ConfirmSheet.jsx';
 import { computeAll } from '../lib/engine.js';
 import { planningTimeline, pricingTime } from '../lib/signature.js';
-import { locationLabel } from '../lib/ledger.js';
-import { projectClient, projectTitle } from '../lib/projects.js';
+import { projectClient, projectPlaceLabel, projectTitle } from '../lib/projects.js';
 import { postMortem } from '../lib/postMortem.js';
 import { partidaGroups } from '../lib/workspaceModel.js';
 import { partidaTitle } from '../lib/reports.js';
@@ -55,7 +54,7 @@ export default function PostMortem({ project, parent = null, company, photos, se
   const pm = useMemo(() => postMortem(project, { total, result, timeline }), [project, total, result, timeline]);
   const groups = useMemo(() => partidaGroups(result, draft), [result, draft]);
   const date = (ms) => (ms ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(ms)) : '');
-  const where = locationLabel(project.location);
+  const where = projectPlaceLabel(project);
   const title = projectTitle(project) || t('proj.untitled');
   const good = '#7fd69a';
   const delta = pm.days.delta;

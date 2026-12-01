@@ -1,4 +1,5 @@
 import { useI18n } from '../../lib/i18n.jsx';
+import { projectPlaceLabel } from '../../lib/projects.js';
 import BackupBadge from '../BackupBadge.jsx';
 import WeatherChip from './WeatherChip.jsx';
 import { LockIcon } from './icons.jsx';
@@ -48,7 +49,7 @@ const clamp = (n) => (Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0);
 export default function HeaderZone({ project, model, title, client, region, offline, onEdit, onCash, onUnlock, audit = false, sandbox = null }) {
   const { t, money } = useI18n();
   // the place is shown only when it has a NAME; raw coordinates are data, not interface
-  const where = project.location?.label || '';
+  const where = projectPlaceLabel(project);
   const cash = model.bars[1];
   const physical = model.physical ?? { pct: 0 }; // the real progress of the Cronograma; 0 while there is no data
   const physicalPct = Math.round(clamp(physical.pct));

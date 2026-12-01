@@ -127,12 +127,23 @@ export function newPartida(task = 'slab') {
   return { id: newPartidaId(), name: '', task, dims: defaultDims(task), waste: TASKS[task].defaultWaste };
 }
 
+/**
+ * `draft.project`: name, client and the OPTIONAL `clientPhone` (a safe phone shape, never markup). The key exists ONLY when there is a phone, so a job without one keeps
+ * exactly the shape it always had (older records, backups and merges compare equal); read it as `project.clientPhone ?? ''`.
+ */
+function cleanProjectIdentity(raw) {
+  const out = { name: sanitizeText(raw?.name, 80), client: sanitizeText(raw?.client, 80) };
+  const clientPhone = sanitizePhone(raw?.clientPhone).trim();
+  if (clientPhone) out.clientPhone = clientPhone;
+  return out;
+}
+
 export function newDraft(regionCode, mode = 'quick') {
   const region = getRegion(regionCode);
   return {
     mode,
     step: 0,
-    project: { name: '', client: '' },
+    project: { name: '', client: '' }, // + clientPhone (optional) only when there is one
     partidas: mode === 'quick' ? [newPartida('slab')] : [],
     finance: { labor: FINANCE_LIMITS.labor.default, transport: FINANCE_LIMITS.transport.default, contingency: FINANCE_LIMITS.contingency.default, profit: FINANCE_LIMITS.profit.default, tax: null },
     chainId: 'best',
@@ -215,7 +226,7 @@ export function normalizeDraft(obj, regionCode) {
   return {
     mode,
     step: Math.min(4, Math.max(0, Number.isInteger(obj.step) ? obj.step : 0)),
-    project: { name: sanitizeText(obj.project?.name, 80), client: sanitizeText(obj.project?.client, 80) },
+    project: cleanProjectIdentity(obj.project),
     partidas,
     finance,
     chainId,

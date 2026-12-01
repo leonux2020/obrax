@@ -3,7 +3,7 @@
 // WHERE THE PEOPLE AND THEIR PHONES REALLY ARE (no field is invented here):
 //   - the company directory (workers.js, `cp.workers.v1`): { id, name, apodo, specialties[], phone, ... }. It is the ONLY place with phones.
 //   - `project.crew[]`: { id, name, specialty, ref? } the people on a job; `ref` is the id of the directory worker (the crew entry itself has no phone).
-//   - the client of a job is a plain name (`draft.project.client`): the schema has NO phone for it, so a client is a contact "without phone" (never a made-up number).
+//   - the client of a job is a name (`draft.project.client`) with an OPTIONAL phone (`draft.project.clientPhone`, '' in most jobs): without it a client is a contact "without phone" (never a made-up number).
 // Nothing in here imports copilot.js (single direction copilot.js -> copilotContacts.js).
 
 import { isClosed } from './projects.js';
@@ -78,7 +78,7 @@ const uniq = (list) => [...new Set(list)];
 // ---- 1. the contacts ------------------------------------------------------------------------------------------------------------------------------
 /**
  * Every person that can be called, with a phone or not: the workers of the directory (`opts.workers`, the list of workers.js), the people of the crews of the jobs (linked to the
- * directory by `ref`, or by name) and the clients of the jobs (a name; no phone in the schema). The same person in several jobs is ONE contact.
+ * directory by `ref`, or by name) and the clients of the jobs (a name and, when the job has one, `clientPhone`). The same person in several jobs is ONE contact.
  * @returns {Array<{ id, kind: 'worker' | 'client', name, apodo, roles, role, phone (to show), href ('tel:...' | null), projectId, projectName, projects: [{ id, name, closed }] }>}
  */
 export function collectDirectoryContacts(projects, opts) {
@@ -131,7 +131,10 @@ export function collectDirectoryContacts(projects, opts) {
       const client = tidy(p.draft?.project?.client);
       if (client) {
         const key = `client:${fold(client)}`;
-        link(byKey.get(key) ?? add({ key, kind: 'client', name: client, apodo: '', roles: ['client'], phone: '', projects: [] }));
+        const clientPhone = sanitizeTelHref(p.draft?.project?.clientPhone) ? tidy(p.draft.project.clientPhone, 32) : ''; // only a usable phone; the href is re-built below
+        const c = byKey.get(key) ?? add({ key, kind: 'client', name: client, apodo: '', roles: ['client'], phone: '', projects: [] });
+        if (!c.phone && clientPhone) c.phone = clientPhone; // the same client in several jobs: the first usable phone
+        link(c);
       }
     }
 

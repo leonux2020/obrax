@@ -262,3 +262,14 @@ export function normalizeProjects(list) {
 /** Display helpers for cards. */
 export const projectTitle = (p) => p.draft.project.name;
 export const projectClient = (p) => p.draft.project.client;
+
+/**
+ * The ONE visible place of a job: the name of its saved point (`location.label`), else the city / region typed by hand (`cityOrRegion`), else ''.
+ * Raw coordinates are data, never a label. Pure; header, cards, reports and the post-mortem all read it, so a job typed by hand never loses its town.
+ */
+export function projectPlaceLabel(project) {
+  const label = project?.location?.label;
+  if (typeof label === 'string' && label.trim()) return label.trim();
+  const city = project?.cityOrRegion;
+  return typeof city === 'string' ? city.trim() : '';
+}

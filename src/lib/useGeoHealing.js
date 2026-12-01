@@ -1,11 +1,29 @@
 // SILENT HEALING of missing coordinates. A job (or a worker) typed by hand in an old record has a city NAME but no point, so its distance cannot
 // be measured. While the omnibox is searching, the missing points are asked to the forward geocoder (Nominatim, see forwardGeocode.js) in the
-// background, one at a time and gently, and the answers are merged into the objects the ranking reads (in MEMORY only: nothing is saved, nothing is
-// shown, nothing blocks). Offline / any failure = no point: the worker stays listed as "distance unknown" (crewMatch.js), never hidden.
+// background, one at a time and gently, and the answers are merged into the objects the ranking reads (nothing is shown, nothing blocks). The point of a
+// WORKER stays in memory; the point of the JOB is also handed ONCE to `onHealLocation(projectId, location)` (the app saves it, so the job is never geocoded
+// again: network and battery). Offline / any failure = no point: the worker stays listed as "distance unknown" (crewMatch.js), never hidden.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { hasPoint, omniMatch } from './crewMatch.js';
 import { haversineKm } from './geoDistance.js';
+import { normalizeLocation } from './ledger.js';
+
+/** Where the app saves a healed point of a job: `(projectId, { lat, lng, label }) => void`. A screen that does not pass `onHealLocation` gets it from here (null = memory only). */
+export const HealLocationContext = createContext(null);
+
+const sameCity = (a, b) => String(a ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === String(b ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * The job with the healed point saved, or the SAME object when it must not be touched: it is gone, it already has a point, its city was edited while the
+ * lookup ran (`location.label` carries the city that was looked up) or the point is not valid. Pure.
+ */
+export function applyHealedLocation(project, location) {
+  if (!project || project.location || !String(project.cityOrRegion ?? '').trim()) return project;
+  if (!sameCity(project.cityOrRegion, location?.label)) return project;
+  const clean = normalizeLocation(location);
+  return clean ? { ...project, location: clean } : project;
+}
 
 export const HEAL_MAX_WORKERS = 10; // per search: the people the user is looking at, not the whole directory
 export const HEAL_PAUSE_MS = 1100; // Nominatim asks for at most 1 request per second
@@ -47,7 +65,11 @@ export function healTargets({ project, directory, query }) {
  * `geocode(text, { lang, signal })` -> places [{ lat, lng, countryCode }] (searchPlaces) or null = healing off. Returns the project and the directory
  * with the points found so far merged in (the same objects when nothing was found).
  */
-export function useGeoHealing({ enabled, geocode, project, directory, query, lang = '', pauseMs = HEAL_PAUSE_MS }) {
+export function useGeoHealing({ enabled, geocode, project, directory, query, lang = '', pauseMs = HEAL_PAUSE_MS, onHealLocation }) {
+  const fromContext = useContext(HealLocationContext);
+  const healCb = useRef(null);
+  healCb.current = onHealLocation ?? fromContext;
+  const healed = useRef(new Set()); // jobs already handed to the app: ONE call per job
   const [points, setPoints] = useState({}); // key -> { lat, lng }
   const [tick, setTick] = useState(0);
   const tried = useRef(new Set());
@@ -91,7 +113,18 @@ export function useGeoHealing({ enabled, geocode, project, directory, query, lan
           const best = pickPlace(places, { near: target.kind === 'worker' ? jobPoint : null, countryCode: cur.project?.draft?.regionCode || '' });
           if (best) {
             const point = { lat: best.lat, lng: best.lng };
-            if (target.kind === 'project') jobPoint = point;
+            if (target.kind === 'project') {
+              jobPoint = point;
+              const job = latest.current.project; // the job AS IT IS NOW (it may have been edited while the lookup ran)
+              if (typeof healCb.current === 'function' && job?.id && !hasPoint(job.location) && sameCity(job.cityOrRegion, target.text) && !healed.current.has(job.id)) {
+                healed.current.add(job.id);
+                try {
+                  healCb.current(job.id, { lat: point.lat, lng: point.lng, label: target.text }); // `label` = the city that was looked up: the app saves it only if the city is still that one
+                } catch {
+                  /* saving is the app's business: healing never breaks the search */
+                }
+              }
+            }
             setPoints((p) => ({ ...p, [target.key]: point }));
           }
           if (pauseMs > 0 && latest.current.targets.some((t) => !tried.current.has(t.key))) await new Promise((r) => setTimeout(r, pauseMs));

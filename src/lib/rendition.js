@@ -2,7 +2,7 @@
 // Pure: it receives the already-computed budget total of each project, so no pricing runs here.
 
 import { cashSummary, expensesByCategory, expensesTotal, laborPool, locationLabel, supplierTotals } from './ledger.js';
-import { projectClient, projectTitle } from './projects.js';
+import { projectClient, projectPlaceLabel, projectTitle } from './projects.js';
 import { getRegion } from './regions.js';
 import { fileStem, toValueSheets } from './sheetData.js';
 
@@ -44,7 +44,7 @@ export function buildRenditionSheets(projects, totals, { t, locale = 'es', curre
       [bold(t('xl.project')), projectTitle(p) || t('proj.untitled')],
       [bold(t('xl.client')), projectClient(p) || ''],
       [bold(t('xl.dates')), [p.startDate, p.endDate].filter(Boolean).join(' → ')],
-      [bold(t('xl.location')), locationLabel(p.location)],
+      [bold(t('xl.location')), projectPlaceLabel(p) || locationLabel(p.location)], // the report keeps the coordinates when the job has neither a name nor a city
       [bold(t('xl.currency')), currency],
       [],
       [head(t('xl.concept')), head(t('xl.amount'))],
