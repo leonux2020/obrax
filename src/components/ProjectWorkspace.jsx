@@ -62,6 +62,19 @@ import { useConfirm } from './ConfirmSheet.jsx';
 const MENU_BLOCKS = ['crew', 'finance', 'cash', 'log', 'expenses', 'timeline']; // the grid tiles that open a bottom sheet
 
 /**
+ * The ONE quiet next step of a freshly created job: 'add_partida' (nothing measured yet), 'plan_execution' (it has partidas but no crew, milestone, expense or payment yet)
+ * or null (it already lives, it is closed, or there is nothing to say). Pure; junk says nothing.
+ */
+export function nextProjectStep(project) {
+  if (!project || typeof project !== 'object' || project.closedAt) return null;
+  const size = (v) => (Array.isArray(v) ? v.length : 0);
+  const partidas = project.draft?.partidas;
+  if (!Array.isArray(partidas)) return null;
+  if (partidas.length === 0) return 'add_partida';
+  return size(project.crew) + size(project.phases) + size(project.expenses) + size(project.payments) === 0 ? 'plan_execution' : null;
+}
+
+/**
  * Navigation context of the detail view. The project opens in one of two modes:
  *   TACTICAL  (default, from "Proyectos")           the operational workspace below;
  *   AUDIT     (`fromAccounting`, from "Contabilidad") a pure financial ledger: cockpit + receipt stack, nothing operational (ProjectAudit).
@@ -108,6 +121,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   const locked = quoteLock(draft);
   const groups = useMemo(() => partidaGroups(result, draft), [result, draft]);
   const queued = receipts?.rows.filter((r) => r.projectId === project.id) ?? [];
+  const step = nextProjectStep(project); // one quiet line while the job has nothing real yet
 
   // a new (still empty) project lands with its first unfinished partida open: the measures are right there
   const [ui, dispatch] = useReducer(workspaceReducer, undefined, () => {
@@ -251,6 +265,11 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
       />
 
       <div className="space-y-3 px-3 pt-3">
+        {step && (
+          <p className="px-1 text-sm font-light text-neutral-400" data-testid="ws-guide" data-step={step}>
+            {t(`ws.guide.${step}`)}
+          </p>
+        )}
         <PartidaList draft={draft} groups={groups} open={ui.open} locked={Boolean(locked)} onBlocked={blocked} showErrors onToggle={toggle} onUpdate={updatePartida} onTask={changeTask} onAdd={addPartida} onRemove={removePartida} onPrice={openPrice} result={result} setDraft={setDraft} projectLocation={location} mode={sandbox ? 'create' : 'edit'} projects={projects} />
         {/* the quick-control grid (Android settings style): each circle opens its content in a bottom sheet */}
         <div className="grid grid-cols-3 gap-4 p-4" data-testid="ws-menu">

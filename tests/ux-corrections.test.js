@@ -123,9 +123,9 @@ describe('2. Anticipos y pagos del cliente', () => {
     const block = q('ws-cash');
     expect(block.tagName).toBe('BUTTON');
     expect(q('ws-zone-a').contains(block)).toBe(false);
-    expect(block.textContent).toContain('Anticipos');
+    expect(block.textContent).toContain('Cobros'); // 14C: the circle of the money that comes IN (the crew's advances are another thing)
     await click(block);
-    expect(q('ws-cash-sheet').closest('[role="dialog"]').textContent).toContain('Anticipos y pagos del cliente');
+    expect(q('ws-cash-sheet').closest('[role="dialog"]').textContent).toContain('Cobros del cliente');
     await click(q('sheet-backdrop'));
     expect(block.compareDocumentPosition(q('ws-finance') ?? q('ws-crew')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });

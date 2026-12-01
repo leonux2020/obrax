@@ -20,6 +20,19 @@ const CalendarIcon = (props) => (
   </Outline>
 );
 
+/**
+ * What the FIRST phase starts with: the dates the job was created with (so they are never typed twice). Nothing for the next phases, for a quote that is locked
+ * or for a date that is not a day; an end that would fall before the start is not copied. The end travels with the start because the job's dates are derived
+ * from the phases (a lone start would pull the end of the job back to that day).
+ */
+export function phaseDefaults(project) {
+  if (!project || typeof project !== 'object' || (project.phases ?? []).length > 0 || quoteLock(project.draft)) return {};
+  const startDate = parseISODay(project.startDate) ? project.startDate : '';
+  if (!startDate) return {};
+  const endDate = parseISODay(project.endDate) && project.endDate >= startDate ? project.endDate : '';
+  return endDate ? { startDate, endDate } : { startDate };
+}
+
 const NODE = {
   done: 'bg-white/10 text-neutral-300',
   active: 'bg-brand ring-4 ring-brand/20',
@@ -123,16 +136,21 @@ export default function TimelineBlock({ project, setProject, onBlocked, open, on
   const span = [fmt(project.startDate), fmt(project.endDate)].filter(Boolean).join(' → ');
   const add = () => {
     const id = newEntryId();
-    setProject((p) => withPhaseAdded(p, { id, name: t('tl.defaultName', { n: (p.phases ?? []).length + 1 }) }));
+    setProject((p) => withPhaseAdded(p, { id, name: t('tl.defaultName', { n: (p.phases ?? []).length + 1 }), ...phaseDefaults(p) }));
     setUnfolded(id); // the new phase opens at once: its name is the first thing to write
   };
   return (
     <Block icon={<CalendarIcon />} label={t('ws.menu.timeline')} id="timeline" title={t('ws.tl.title')} meta={phases.length ? `${doneCount}/${phases.length}` : ''} open={open} onToggle={onToggle} testId="ws-timeline" tall>
       <div className="space-y-4" data-testid="timeline">
         {span && (
-          <p className="text-xs text-neutral-500" data-testid="timeline-span" data-days={days ?? ''}>
-            {span}
-            {days !== null && ` · ${t(days === 1 ? 'ws.crew.day1' : 'ws.crew.dayN', { n: days })}`}
+          <p className="flex flex-wrap gap-x-2 text-xs text-neutral-500">
+            <span className="font-light text-neutral-400" data-testid="timeline-range-label">
+              {t('tl.range')}
+            </span>
+            <span data-testid="timeline-span" data-days={days ?? ''}>
+              {span}
+              {days !== null && ` · ${t(days === 1 ? 'ws.crew.day1' : 'ws.crew.dayN', { n: days })}`}
+            </span>
           </p>
         )}
         {sorted.length === 0 ? (
