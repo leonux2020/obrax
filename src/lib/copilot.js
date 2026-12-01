@@ -152,6 +152,7 @@ export function buildCopilotSystemPrompt(ctx, question, { hasImage = false, tone
 
 const isObject = (x) => x !== null && typeof x === 'object';
 const LOCAL_MAX_CHARS = 80; // a short, direct question; anything longer is not a metric lookup
+const WEATHER_MAX_CHARS = 240; // ...except the weather: a compound question ("cómo será el tiempo para quincho y cuáles son las temperaturas en los próximos 14 días") is still ONLY the forecast of a job
 const CUE = /\b(cuanto|cuanta|cuantos|cuantas|total|acumulad\w*|llevo|how much|so far|quanto|quanta|finora)\b/;
 const OPEN = /\b(redact\w*|escrib\w*|analiz\w*|resum\w*|explic\w*|por que|porque|compar\w*|recomien\w*|suger\w*|que hago|que opinas|consej\w*|correo|mensaje|email|informe|write|draft|analy[sz]e|explain|why|compare|summar\w*|scriv\w*|spieg\w*|perche)\b/;
 const OTHER_SCOPE = /\b(cartera|portafolio|portfolio|todas las obras|todos los proyectos|otras? obras?|otros? proyectos?)\b/;
@@ -528,9 +529,9 @@ function weatherTarget(text, ctx) {
 
 // 14D: real temperatures. "tiempo / temperaturas / próximos 14 días": the low and high of today and the range of the days asked (the 7 saved days; up to 16 online, by the agent).
 const TEMPS_TEXT = {
-  es: { head: 'En {name}, ', today: 'hoy mínima de {lo} y máxima de {hi} grados', range: 'en los próximos {n} días, entre {lo} y {hi} grados', noNet: 'Sin conexión no pude ver más allá de los {n} días guardados.' },
-  it: { head: 'A {name}, ', today: 'oggi minima di {lo} e massima di {hi} gradi', range: 'nei prossimi {n} giorni, tra {lo} e {hi} gradi', noNet: 'Senza connessione non ho potuto vedere oltre i {n} giorni salvati.' },
-  en: { head: 'At {name}, ', today: 'today the low is {lo} and the high {hi} degrees', range: 'over the next {n} days, between {lo} and {hi} degrees', noNet: 'I had no connection to look beyond the {n} saved days.' },
+  es: { head: 'En {name}, ', today: 'hoy mínima de {lo} y máxima de {hi} grados', range: 'en los próximos {n} días, entre {lo} y {hi} grados', noNet: 'Sin conexión no pude ver más allá de los {n} días guardados.', offline: 'No pude descargar el pronóstico de {name}: falta conexión o el servicio del clima no responde. Inténtalo de nuevo con internet.' },
+  it: { head: 'A {name}, ', today: 'oggi minima di {lo} e massima di {hi} gradi', range: 'nei prossimi {n} giorni, tra {lo} e {hi} gradi', noNet: 'Senza connessione non ho potuto vedere oltre i {n} giorni salvati.', offline: 'Non sono riuscito a scaricare le previsioni di {name}: manca la connessione o il servizio meteo non risponde. Riprova con internet.' },
+  en: { head: 'At {name}, ', today: 'today the low is {lo} and the high {hi} degrees', range: 'over the next {n} days, between {lo} and {hi} degrees', noNet: 'I had no connection to look beyond the {n} saved days.', offline: "I couldn't download the forecast for {name}: there is no connection or the weather service is not answering. Try again with internet." },
 };
 const TEMP_WORDS = /\b(?:temperaturas?|temperatur[ae]|grados|gradi|degrees|maxim[ao]s?|minim[ao]s?|massim[ao]|calor|frio|caldo|freddo|how (?:hot|cold))\b/;
 const SPAN_RE = /\b(\d{1,3})\s*(dias?|days?|giorni|semanas?|weeks?|settimane)\b/;
@@ -592,8 +593,9 @@ function answerWeather(lang, text, ctx, data, opts) {
   const asked = TEMP_WORDS.test(text) || span.asked;
   const days = upcomingDays(weatherReading(single, opts, data.when)?.days, today);
   if (!days.length) {
-    if (span.n <= FORECAST_DAYS) return done(answerAlerts(lang, text, scoped, data, true), data.pending);
-    return done(ALERT_TEXT[lang].wxNone, { type: 'temps', projectId: single.id, need: span.n, language: lang, name });
+    // nothing saved for a job WITH a place: the agent downloads it (pending); if it cannot, `offline` (the job and the missing connection) is what it says (Gemini is never asked)
+    if (span.n <= FORECAST_DAYS) return done(answerAlerts(lang, text, scoped, data, true), data.pending); // the 7-day question keeps its sentence
+    return done(ALERT_TEXT[lang].wxNone, { type: 'temps', projectId: single.id, need: span.n, language: lang, name, offline: fill(t.offline, { name }) });
   }
   const need = Math.min(span.n, days.length);
   const figures = tempsSentence(lang, name, days, need, today);
@@ -779,10 +781,11 @@ export function tryLocalCopilotAnswer(question, opts) {
     if (hasImage) return NO;
     const typed = clean(question, COPILOT_LIMITS.inputChars);
     const text = fold(typed);
-    if (!text || text.length > LOCAL_MAX_CHARS) return NO;
+    if (!text) return NO;
     // the agenda (reminders, alerts, the logbook): words of the intent are taken out before looking for an "open request" (resumen de anotaciones, what did I write)
     const itext = intentText(typed);
     const found = matchIntent(itext);
+    if (text.length > (found?.intent === 'weather' || found?.intent === 'nextwx' ? WEATHER_MAX_CHARS : LOCAL_MAX_CHARS)) return NO;
     if (found?.intent === 'call') return answerCall(found, itext, isObject(opts) ? opts : {}, lang); // before the "other topic" gate: "llama al cliente" is about a person, not about money
     if (found) {
       if ((found.intent !== 'weather' && OTHER_TOPIC.test(text)) || OPEN.test(found.hit.reduce((rest, h) => rest.replace(h, ' '), itext))) return NO;
@@ -1111,7 +1114,7 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
           } catch {
             more = null;
           }
-          return more || local.text;
+          return more || (typeof local.pending.offline === 'string' ? local.pending.offline : '') || local.text; // nothing saved and nothing downloaded: say so, with the job, instead of a vague "open it"
         }
         return local.text;
       }

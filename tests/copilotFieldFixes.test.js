@@ -11,6 +11,7 @@ import { CONSTRUCTION_GUARDRAIL, createGeminiCopilot, detectCopilotIntent, tryLo
 import { applyCopilotAction, extractProposedAction, parseDirectVoiceAction, revertCopilotAction } from '../src/lib/copilotActions.js';
 import { buildCopilotContext } from '../src/lib/copilotContext.js';
 import { newProject } from '../src/lib/projects.js';
+import { geocodePlace, weatherPlace } from '../src/lib/weather.js';
 import { isGemini, geminiFetch, geminiReply, seedKey } from './helpers/gemini.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -166,10 +167,10 @@ describe('real temperatures, spoken: today low / high and the range of the days 
     const out = await agent(broken, { project: QUINCHO })(Q2, { lang: 'es' });
     expect(out).toBe(`${WEEK} Sin conexión no pude ver más allá de los 7 días guardados.`);
   });
-  it('nothing saved and offline: the "not saved yet" sentence (no invented figures)', async () => {
+  it('nothing saved and offline: the honest "no connection to download the forecast of that job" sentence (no invented figures)', async () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     const out = await agent(vi.fn(), { project: QUINCHO, weatherStorage: memory() })(Q2, { lang: 'es' });
-    expect(out).toBe('Todavía no tengo el clima guardado; ábrelo con conexión para verlo.');
+    expect(out).toBe('No pude descargar el pronóstico de Quincho: falta conexión o el servicio del clima no responde. Inténtalo de nuevo con internet.');
   });
   it('a risky forecast keeps its warning as it was; asking for the temperatures adds the figures after it', async () => {
     const hot = { ...TEMPS, 3: { temperature_2m_max: 38 } };
@@ -279,6 +280,103 @@ describe('parseDirectVoiceAction: everyday ways to register the client and its p
     expect(out).toMatchObject({ source: 'local', proposedAction: client('Daniel'), preview: { project: 'Dany' } });
     expect(out.preview.summary).toContain('Daniel');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('weather from the portfolio view: the literal Quincho question never reaches Gemini (compound, future, " Chiguayante", IT market, empty cache, offline)', () => {
+  const LITERAL = 'cómo será el tiempo para quincho y cuáles son las temperaturas en los próximos 14 días.';
+  const FIGURES = 'En Quincho, hoy mínima de 9 y máxima de 21 grados; en los próximos 14 días, entre 4 y 31 grados.';
+  const SPACED = { ...QUINCHO, cityOrRegion: ' Chiguayante ', draft: { ...QUINCHO.draft, regionCode: 'IT' } }; // the place has spaces and the market is Italy
+  let storage;
+  beforeEach(() => {
+    seedKey(); // a key IS saved: Gemini could answer, so it is the weather engine that must keep the question
+    storage = memory();
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+  });
+  afterEach(() => {
+    delete globalThis.fetch;
+    delete navigator.onLine;
+  });
+  const agent = (api, scope = {}) => createGeminiCopilot({ fetchImpl: api, getLocalScope: () => ({ project: null, projects: [SPACED, DANY], weatherStorage: storage, ...scope }), now: () => NOW });
+  /** Open-Meteo that only knows "Chiguayante" WITHOUT a country filter (a search with countryCode=IT has 0 results, like the real API). */
+  const chileApi = (over = TEMPS) => {
+    const base = wxApi(over);
+    const searches = [];
+    const fn = vi.fn((url) => {
+      const u = String(url);
+      if (u.startsWith('https://geocoding-api.open-meteo.com/')) {
+        const q = new URL(u).searchParams;
+        searches.push({ name: q.get('name'), countryCode: q.get('countryCode') });
+        return q.get('countryCode') ? json({ generationtime_ms: 0.4 }) : base(url);
+      }
+      return base(url);
+    });
+    fn.calls = base.calls;
+    fn.searches = searches;
+    return fn;
+  };
+
+  it('the literal sentence (with and without accents, present / future) is a weather question for the weather engine', () => {
+    for (const q of [LITERAL, 'como sera el tiempo para quincho y cuales son las temperaturas en los proximos 14 dias', 'cómo es el tiempo para quincho y cuáles son las temperaturas en los próximos 14 días', 'cómo estará el tiempo en quincho y qué temperaturas habrá los próximos 14 días']) {
+      expect(detectCopilotIntent(q), q).toMatchObject({ intent: 'weather', lang: 'es' });
+    }
+  });
+  it('no cache, IT market, " Chiguayante ": it geocodes "Chiguayante" (retrying without the country), asks 16 days and says the REAL temperatures; Gemini is never called', async () => {
+    const api = chileApi();
+    const out = await agent(api)(LITERAL, { lang: 'es' });
+    expect(out).toBe(FIGURES);
+    expect(api.calls.gemini).toBe(0);
+    expect(api.calls.forecast).toContain(16);
+    expect(api.searches[0]).toEqual({ name: 'Chiguayante', countryCode: 'IT' });
+    expect(api.searches.some((x) => x.name === 'Chiguayante' && !x.countryCode)).toBe(true);
+    expect(api.searches.every((x) => x.name === 'Chiguayante')).toBe(true); // trimmed, always
+    expect(out).not.toMatch(/falta registrar|sin conexi[oó]n/i);
+  });
+  it('a clean "Chiguayante" and the spaced " Chiguayante " are the same place (one cache key)', async () => {
+    const a = chileApi();
+    await agent(a)(LITERAL, { lang: 'es' });
+    const b = chileApi();
+    const out = await agent(b, { projects: [{ ...SPACED, cityOrRegion: 'Chiguayante' }, DANY] })(LITERAL, { lang: 'es' });
+    expect(out).toBe(FIGURES);
+    expect(b.calls.geocode).toBe(0); // the first run already resolved and cached the place
+    expect(b.calls.forecast).toEqual([]); // and the 16 days too (3 h)
+  });
+  it('the same sentence works with the job that has the place only in `location` (GPS): no geocoding at all', async () => {
+    const api = chileApi();
+    const out = await agent(api, { projects: [{ ...SPACED, cityOrRegion: '', location: { lat: -36.9, lng: -73.0 } }, DANY] })(LITERAL, { lang: 'es' });
+    expect(out).toBe(FIGURES);
+    expect(api.calls.geocode).toBe(0);
+    expect(api.calls.gemini).toBe(0);
+  });
+  it('offline and nothing saved: ONE honest local sentence about the missing connection; no request, no Gemini, never "falta registrar la ubicación"', async () => {
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    const api = chileApi();
+    const out = await agent(api)(LITERAL, { lang: 'es' });
+    expect(api).not.toHaveBeenCalled();
+    expect(out).toMatch(/conexi[oó]n/i);
+    expect(out).toMatch(/Quincho|Chiguayante/);
+    expect(out).not.toMatch(/falta registrar|ubicaci[oó]n/i);
+  });
+  it('the network is up but the place cannot be found / the API is down: honest local sentence, still no Gemini', async () => {
+    const down = vi.fn((url) => (isGemini(String(url)) ? json({}, false) : Promise.reject(new Error('net'))));
+    const out = await agent(down)(LITERAL, { lang: 'es' });
+    expect(typeof out).toBe('string');
+    expect(out).toMatch(/Quincho|Chiguayante/);
+    expect(out).not.toMatch(/falta registrar/i);
+    expect([...down.mock.calls].some(([u]) => isGemini(String(u)))).toBe(false);
+  });
+  it('the job has a place: even a question the weather engine does not finish stays local (no Gemini) in the same situations', async () => {
+    for (const q of ['qué temperaturas habrá en quincho los próximos 14 días', 'pronóstico de quincho para las próximas dos semanas', 'what will the weather be at quincho and the temperatures for the next 14 days']) {
+      const api = chileApi();
+      await agent(api)(q, { lang: 'es' });
+      expect(api.calls.gemini, q).toBe(0);
+    }
+  });
+  it('geocodePlace itself: trimmed names and the country filter dropped when it finds nothing (the unit that backs it)', async () => {
+    const api = chileApi();
+    const hit = await geocodePlace(weatherPlace(SPACED, 'IT'), { fetchImpl: api });
+    expect(hit).toEqual({ lat: -36.9, lng: -73.0 });
+    expect(weatherPlace({ cityOrRegion: '  Chiguayante  ' }, 'IT')).toEqual(weatherPlace({ cityOrRegion: 'Chiguayante' }, 'IT'));
   });
 });
 
