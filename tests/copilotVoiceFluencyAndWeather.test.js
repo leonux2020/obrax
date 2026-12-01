@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cleanTextForSpeech, numberToSpokenWords } from '../src/lib/copilotVoice.js';
-import { createGeminiCopilot, detectCopilotIntent, tryLocalCopilotAnswer } from '../src/lib/copilot.js';
+import { COPILOT_SYSTEM_PROMPT, buildCopilotSystemPrompt, createGeminiCopilot, detectCopilotIntent, tryLocalCopilotAnswer } from '../src/lib/copilot.js';
 import { findNextWeatherEvent, weatherPlace } from '../src/lib/weather.js';
 import { CARD_WEATHER_KEY, EXTENDED_WEATHER_KEY, fetchCardWeather, fetchExtendedWeather, parseForecastDays, readCardWeather } from '../src/lib/weatherService.js';
 import { newProject } from '../src/lib/projects.js';
@@ -266,7 +266,7 @@ describe("the 'nextwx' intent", () => {
     for (const q of ['¿cuándo será la próxima lluvia en Casa Silva?', 'cuándo llueve en Casa Silva', 'próxima tormenta', 'cuándo hay heladas', 'cuándo viene el calor', 'próximo viento fuerte']) expect(detectCopilotIntent(q)?.intent, q).toBe('nextwx');
     for (const q of ['quando piove', 'prossima pioggia a Casa Silva', 'quando arriva il temporale']) expect(detectCopilotIntent(q)).toMatchObject({ intent: 'nextwx', lang: 'it' });
     for (const q of ['next rain', 'when will it rain at Casa Silva', 'when is the next storm', 'when will it snow']) expect(detectCopilotIntent(q)).toMatchObject({ intent: 'nextwx', lang: 'en' });
-    expect(detectCopilotIntent('cómo viene el clima')?.intent).toBe('alerts'); // the 7-day status is untouched
+    expect(detectCopilotIntent('cómo viene el clima')?.intent).toBe('weather'); // the 7-day status: its own weather-only intent (never mixed with the alerts)
     for (const q of ['cuándo llegó el cemento', 'anota que mañana llueve', 'cuánto gasté', 'hola']) expect(detectCopilotIntent(q), q).toBeNull();
   });
 });
@@ -395,6 +395,149 @@ describe('next rain: 7 cached days first (0 ms, 0 fetch), then up to 16 days, be
     const api = wxApi();
     expect(await agent(api)('cómo está el tiempo en Casa Silva', { lang: 'es' })).toMatch(/^Ojo con lluvia el viernes en Casa Silva/);
     expect(api).not.toHaveBeenCalled();
+  });
+});
+
+// ---- 5b. strict weather routing: a weather question is ONLY about the weather ---------------------------------------------------------------------------
+describe("the 'weather' intent: every way to ask (es / it / en; present, future, conditional)", () => {
+  it('es / it / en: the phrasings of the field map to the weather intent, in the language they were said in', () => {
+    const es = ['¿cómo sería el tiempo para el proyecto Dany?', '¿cómo estará el clima en Dany?', 'qué tiempo hará en la obra Dany', 'cómo viene el clima', 'pronóstico del proyecto Dany', 'cómo vendrá el tiempo mañana', 'cómo está el tiempo en Dany', 'clima de la obra Dany'];
+    const it = ['che tempo farà a Dany', 'come sarà il meteo', 'come sarebbe il tempo per il cantiere Dany', 'previsioni per il progetto Dany', 'meteo del cantiere Dany'];
+    const en = ['what will the weather be at Dany', 'what would the weather be like for the project Dany', 'weather forecast for Dany', 'how is the weather', 'how will the weather be at the job Dany'];
+    for (const q of es) expect(detectCopilotIntent(q), q).toEqual({ intent: 'weather', lang: 'es' });
+    for (const q of it) expect(detectCopilotIntent(q), q).toEqual({ intent: 'weather', lang: 'it' });
+    for (const q of en) expect(detectCopilotIntent(q), q).toEqual({ intent: 'weather', lang: 'en' });
+  });
+  it('other uses of "tiempo" are NOT weather, and the general alerts keep their own intent', () => {
+    for (const q of ['cuánto tiempo falta para terminar el proyecto Dany', 'tiempo de entrega del proyecto', 'cuánto tiempo llevo en esta obra', 'qué tiempo tarda el hormigón']) expect(detectCopilotIntent(q)?.intent, q).not.toBe('weather');
+    for (const q of ['¿qué alertas hay?', '¿hay algún problema?', 'novedades críticas', 'any alerts', 'allerte']) expect(detectCopilotIntent(q)?.intent, q).toBe('alerts');
+  });
+});
+
+describe('a weather question never carries budget, payments, expenses or health (with or without a forecast, a place or a network)', () => {
+  const MONEY = /presupuest|pagos?\b|pagad|gastad|gasto|salud|saldo|cobr|caja|budget|payments?|spent|health|balance|preventiv|pagament|speso|salute/i;
+  const hot = { 3: { temperature_2m_max: 38 } };
+  let storage;
+  beforeEach(() => {
+    seedKey(null); // no Gemini key: reaching Gemini would throw no_key, and that is a failure of the routing
+    storage = memory();
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+  });
+  afterEach(() => {
+    delete globalThis.fetch;
+    delete navigator.onLine;
+  });
+  // a job with money moving (so a leak would be visible): a quote, expenses and an advance
+  const rich = (name, extra = {}) => mk(name, { expenses: [{ id: 'e1', concept: 'Cemento', amount: 90000, date: '2026-11-05' }], advances: [{ id: 'a1', amount: 30000, date: '2026-11-04' }], ...extra });
+  const DANY = rich('Dany');
+  const NOPLACE = rich('Dany', { cityOrRegion: '' });
+  const agent = (api, scope) => createGeminiCopilot({ fetchImpl: api, getLocalScope: () => ({ project: DANY, projects: [DANY, SILVA], weatherStorage: storage, budget: 100000, ...scope }), now: () => NOW });
+  const QUESTIONS = ['¿cómo sería el tiempo para el proyecto Dany?', '¿cómo estará el clima en Dany?', 'pronóstico del proyecto Dany'];
+
+  it('with a saved forecast: the weather of that job only, 0 requests, Gemini never called — open job or not', async () => {
+    await seedCards(storage, hot); // Santiago: the place of Dany
+    for (const scope of [{}, { project: null }, { project: SILVA }]) {
+      for (const q of QUESTIONS) {
+        const api = wxApi();
+        const out = await agent(api, scope)(q, { lang: 'es' });
+        expect(out, `${q} ${JSON.stringify(Object.keys(scope))}`).toBe('Ojo con calor extremo el sábado en Dany.');
+        expect(out).not.toMatch(MONEY);
+        expect(api).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it('a calm forecast is one calm sentence about the weather', async () => {
+    await seedCards(storage);
+    const out = await agent(wxApi())('¿cómo sería el tiempo para el proyecto Dany?', { lang: 'es' });
+    expect(out).toBe('El clima se ve tranquilo en los próximos días.');
+    expect(out).not.toMatch(MONEY);
+  });
+  it('online with nothing saved: ONE refresh of the forecast, then the weather answer (never the figures of the job)', async () => {
+    const api = wxApi(hot);
+    for (const q of QUESTIONS) {
+      const out = await agent(api, { weatherStorage: memory() })(q, { lang: 'es' });
+      expect(out, q).toBe('Ojo con calor extremo el sábado en Dany.');
+      expect(out).not.toMatch(MONEY);
+    }
+    expect(api.calls.gemini).toBe(0);
+  });
+  it('offline (no network, nothing saved): one honest sentence about the missing weather — no Gemini, no figures', async () => {
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    const down = vi.fn(() => { throw new Error('NETWORK'); });
+    for (const q of QUESTIONS) {
+      const out = await agent(down, { weatherStorage: memory() })(q, { lang: 'es' });
+      expect(out, q).toBe('Todavía no tengo el clima guardado; ábrelo con conexión para verlo.');
+      expect(out).not.toMatch(MONEY);
+    }
+    expect(down).not.toHaveBeenCalled();
+    const sync = tryLocalCopilotAnswer(QUESTIONS[0], { project: DANY, projects: [DANY], now: NOW, lang: 'es', weatherStorage: memory(), budget: 100000 });
+    expect(sync.text).not.toMatch(MONEY);
+    expect(sync.text.split('\n')).toHaveLength(1);
+  });
+  it('a failing network with nothing saved keeps that one sentence too (never falls to Gemini)', async () => {
+    const down = vi.fn(() => { throw new Error('NETWORK'); });
+    const out = await agent(down, { weatherStorage: memory() })(QUESTIONS[0], { lang: 'es' });
+    expect(out).toBe('Todavía no tengo el clima guardado; ábrelo con conexión para verlo.');
+  });
+  it('the job has no place (no location, no city): ONE sentence about the missing place, no request at all, no figures', async () => {
+    const api = wxApi(hot);
+    for (const q of QUESTIONS) {
+      const out = await agent(api, { project: NOPLACE, projects: [NOPLACE, SILVA], weatherStorage: memory() })(q, { lang: 'es' });
+      expect(out, q).toBe('No tengo la ubicación de Dany; añade la ciudad para ver el clima.');
+      expect(out).not.toMatch(MONEY);
+    }
+    expect(api).not.toHaveBeenCalled();
+    const named = await agent(api, { project: SILVA, projects: [NOPLACE, SILVA], weatherStorage: memory() })('¿cómo sería el tiempo para el proyecto Dany?', { lang: 'es' });
+    expect(named).toBe('No tengo la ubicación de Dany; añade la ciudad para ver el clima.'); // the NAMED job, not the open one
+    expect(await agent(api, { project: NOPLACE, projects: [NOPLACE], weatherStorage: memory() })('how will the weather be at Dany', { lang: 'en' })).toBe('I don\'t have a location for Dany; add the city to see the weather.');
+    expect(await agent(api, { project: NOPLACE, projects: [NOPLACE], weatherStorage: memory() })('che tempo farà a Dany', { lang: 'it' })).toBe('Non ho la posizione di Dany; aggiungi la città per vedere il meteo.');
+    expect(api).not.toHaveBeenCalled();
+  });
+  it('a job that does not exist: one sentence, not the weather of another job and not Gemini', async () => {
+    await seedCards(storage, hot);
+    const out = await agent(wxApi())('¿cómo sería el tiempo para el proyecto Pedro?', { lang: 'es' });
+    expect(out).toBe('No encuentro la obra «Pedro».');
+    expect(out).not.toMatch(MONEY);
+  });
+  it('only the weather words of the question decide: a client / money word in the name does not send it to the figures', async () => {
+    await seedCards(storage, hot);
+    const out = await agent(wxApi())('pronóstico del proyecto Dany para el cliente', { lang: 'es' });
+    expect(out).toBe('Ojo con calor extremo el sábado en Dany.');
+  });
+  it('it / en answer in their language, in the future and the conditional', async () => {
+    await seedCards(storage, hot);
+    const ask = (q, lang) => tryLocalCopilotAnswer(q, { project: null, projects: [DANY], now: NOW, lang, weatherStorage: storage, budget: 100000 }).text;
+    expect(ask('che tempo farà a Dany', 'it')).toBe('Attenzione: caldo estremo sabato a Dany.');
+    expect(ask('come sarebbe il meteo per il progetto Dany', 'it')).toBe('Attenzione: caldo estremo sabato a Dany.');
+    expect(ask('what will the weather be at Dany', 'en')).toBe('Watch out for extreme heat on Saturday at Dany.');
+    expect(ask('what would the weather be like for the project Dany', 'en')).toBe('Watch out for extreme heat on Saturday at Dany.');
+    expect(ask('weather forecast for Dany', 'en')).not.toMatch(MONEY);
+  });
+  it('without an open job and with only the action scope the weather question is still local (never Gemini)', async () => {
+    await seedCards(storage, hot);
+    const out = await createGeminiCopilot({ fetchImpl: wxApi(), getLocalScope: () => null, getActionScope: () => ({ projects: [DANY], reminders: [], activeProjectId: '', weatherStorage: storage }), now: () => NOW })(QUESTIONS[0], { lang: 'es' });
+    expect(out).toBe('Ojo con calor extremo el sábado en Dany.');
+  });
+  it('the general alerts keep working: budget + weather + overdue, as before', () => {
+    const over = rich('Dany', { expenses: [{ id: 'e1', concept: 'Cemento', amount: 150000, date: '2026-11-05' }] });
+    const out = tryLocalCopilotAnswer('¿qué alertas hay?', { project: over, projects: [over], now: NOW, lang: 'es', weatherStorage: memory(), budget: 100000 });
+    expect(out.handled).toBe(true);
+    expect(out.text).toMatch(/Dany/);
+    expect(tryLocalCopilotAnswer('¿hay algún problema?', { project: null, projects: [DANY], now: NOW, lang: 'es', weatherStorage: memory() }).handled).toBe(true);
+  });
+});
+
+describe('the strict-focus directive travels in the system prompt', () => {
+  it('buildCopilotSystemPrompt: answer exactly what was asked; no budget / payments / balance / status summaries unless asked', () => {
+    for (const q of ['¿cómo sería el tiempo para el proyecto Dany?', 'cuánto cemento necesito para 20 m2', '']) {
+      const text = buildCopilotSystemPrompt('<CUBRAX_DATA>{}</CUBRAX_DATA>', q).map((p) => p.text).join('\n');
+      expect(text, q).toMatch(/Responde SOLO lo que se pregunta/);
+      expect(text, q).toMatch(/presupuesto, pagos, saldo ni (el )?estado del proyecto/);
+    }
+  });
+  it('and the base prompt no longer pushes a financial summary into every answer', () => {
+    expect(COPILOT_SYSTEM_PROMPT).not.toMatch(/^- Muestra de dónde sale el número clave.*Prioriza margen/m);
+    expect(COPILOT_SYSTEM_PROMPT).toMatch(/Si te piden (un )?an[aá]lisis financiero/);
   });
 });
 

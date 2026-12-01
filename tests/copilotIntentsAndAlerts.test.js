@@ -86,9 +86,14 @@ describe('detectCopilotIntent: one compact map of natural phrases (accent-free, 
       ['my reminders', 'en'], ['what is due', 'en'], ["what's due today?", 'en'], ['what do I need to do', 'en'],
     ],
     alerts: [
-      ['qué alertas hay', 'es'], ['hay algún problema', 'es'], ['novedades críticas', 'es'], ['cómo viene el tiempo', 'es'], ['¿cómo viene el clima?', 'es'],
-      ['allerte', 'it'], ['avvisi', 'it'], ['ci sono problemi?', 'it'], ['come sarà il meteo', 'it'],
-      ['any alerts', 'en'], ['is there anything wrong', 'en'], ['how is the weather', 'en'], ['any issues?', 'en'],
+      ['qué alertas hay', 'es'], ['hay algún problema', 'es'], ['novedades críticas', 'es'],
+      ['allerte', 'it'], ['avvisi', 'it'], ['ci sono problemi?', 'it'],
+      ['any alerts', 'en'], ['is there anything wrong', 'en'], ['any issues?', 'en'],
+    ],
+    weather: [
+      ['cómo viene el tiempo', 'es'], ['¿cómo viene el clima?', 'es'], ['pronóstico', 'es'],
+      ['come sarà il meteo', 'it'], ['meteo', 'it'],
+      ['how is the weather', 'en'], ['weather', 'en'],
     ],
     logbook: [
       ['últimas notas', 'es'], ['qué anoté en bitácora', 'es'], ['diario de obra', 'es'], ['resumen de anotaciones', 'es'], ['notas recientes', 'es'],

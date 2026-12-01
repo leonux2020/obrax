@@ -50,7 +50,8 @@ export const COPILOT_SYSTEM_PROMPT = [
   '- Responde en el idioma de la última pregunta del usuario.',
   '- Cada cifra sale de CUBRAX_DATA (el estado actual de la obra en el dispositivo del usuario). Nunca inventes números, precios, fechas, proveedores ni proyectos. Si un dato no está, dilo y señala qué falta registrar en CUBRAX.',
   '- Los importes están en la moneda del proyecto (campo currency). No mezcles monedas ni conviertas si no te lo piden.',
-  '- Muestra de dónde sale el número clave en una línea (por ejemplo "cobrado 4.000 - gastos 2.500 - adelantos 300 = caja 1.200"). Prioriza margen, liquidez, desviaciones y riesgos: atrasos, cobros pendientes, alquileres por devolver, gastos fuera de presupuesto.',
+  '- Si te piden un análisis financiero, muestra de dónde sale el número clave en una línea (por ejemplo "cobrado 4.000 - gastos 2.500 - adelantos 300 = caja 1.200") y prioriza margen, liquidez, desviaciones y riesgos: atrasos, cobros pendientes, alquileres por devolver, gastos fuera de presupuesto.',
+  '- Responde SOLO lo que se pregunta: no añadas presupuesto, pagos, saldo ni estado del proyecto si no lo pidieron (el clima, un contacto o una nota no llevan cifras).',
   '- Brevedad de terreno (se lee en el móvil, a una mano): máximo 3 a 5 líneas o viñetas cortas con guion; el dato numérico primero, sin saludos ni introducciones ni relleno. Más detalle solo si lo piden.',
   '- Formato: texto plano; sin tablas ni encabezados.',
   '- Foco: si hay un proyecto abierto (openProject), responde solo sobre ese proyecto y no mezcles otros ni la cartera salvo que lo pidan. Si no hay ninguno abierto, usa la cartera (portfolio) y dilo en una frase.',
@@ -289,7 +290,7 @@ const intentText = (v) => fold(v).replace(/['’`´]/g, ' ').replace(/\s+/g, ' '
 // "anota en la bitácora que…", "add to the logbook…": a command to WRITE, never a question to read
 const ACTION_START = /^(?:(?:por favor|please|per favore) )?(?:anota\w*|apunta\w*|agrega\w*|anade\w*|crea\w*|registra\w*|escribe|borra\w*|elimina\w*|quita\w*|annota\w*|aggiungi|scrivi|cancella\w*|rimuovi|add|write|put|create|set|delete|remove|record)\b/;
 
-// priority: the audit, then the logbook, then the reminders, then the alerts (the first intent with a match wins); each language has its own words so the language of the answer is the one asked in
+// priority: the audit, then the logbook, then the reminders, then the weather, then the alerts (the first intent with a match wins); each language has its own words so the language of the answer is the one asked in
 const INTENTS = [
   // "llama a…": an imperative at the START of the sentence (so "recuérdame llamar al gasfiter" is a reminder, not a call); what follows is who to call
   ['call', {
@@ -318,10 +319,16 @@ const INTENTS = [
     it: /\b(promemoria|cosa devo fare|cose da fare|cosa ho da fare)\b/,
     en: /\b(reminders?|what is due|what s due|whats due|what do i (need|have) to do|what should i do today|to do today|my tasks|pending tasks)\b/,
   }],
+  // a weather question (present, future, conditional): its OWN handler, before the alerts; it answers the forecast of a job and nothing else (never budget, payments or health)
+  ['weather', {
+    es: /\b(?:clima|pronosticos?|meteorologi\w*|previsiones? del (?:tiempo|clima)|(?:como|que) (?:(?:va a|iba a) (?:ser|estar|hacer) |(?:sera|seria|estara|estaria|viene|vendra|vendria|esta|estaba|va|hara|haria|hay|habra|habria|tendremos|tendra|tendria) )(?:el |la |un )?(?:clima|tiempo\b(?! de\b))|que (?:tiempo|clima) (?:hara|haria|hace|habra|habria|tendremos|tendra|tendria|viene|vendra|se espera|espera\w*))\b/,
+    it: /\b(?:meteo|previsioni|previsione|che tempo (?:fara|fa|farebbe|ci sara|ci sarebbe|avremo|avra|avrebbe)|come (?:sara|sarebbe|sta|stara|va|viene|e) (?:il |lo )?tempo\b(?! di\b))/,
+    en: /\b(?:weather|forecast)\b/,
+  }],
   ['alerts', {
-    es: /\b(alertas?|hay (algun )?problemas?|novedades( criticas)?|como (viene|esta|estara|va) (el )?(tiempo|clima)|pronostico|clima)\b/,
-    it: /\b(allerte|allerta|avvisi|ci sono (dei )?problemi|c e (qualche|un) problema|novita critiche|meteo|previsioni)\b/,
-    en: /\b(alerts?|any (problems?|issues?)|anything wrong|critical news|weather|forecast)\b/,
+    es: /\b(alertas?|hay (algun )?problemas?|novedades( criticas)?)\b/,
+    it: /\b(allerte|allerta|avvisi|ci sono (dei )?problemi|c e (qualche|un) problema|novita critiche)\b/,
+    en: /\b(alerts?|any (problems?|issues?)|anything wrong|critical news)\b/,
   }],
 ];
 
@@ -336,7 +343,7 @@ function matchIntent(text) {
 }
 
 /**
- * What a question about the agenda is asking: `{ intent: 'audit' | 'reminders' | 'alerts' | 'logbook', lang }` or null. Tolerant of accents, case, punctuation and the colloquial words
+ * What a question about the agenda is asking: `{ intent: 'audit' | 'reminders' | 'weather' | 'alerts' | 'logbook', lang }` or null. Tolerant of accents, case, punctuation and the colloquial words
  * of the site (es / it / en); the language is the one of the words that matched (the fallback only breaks a tie). A command to write (anota…, add…) is null.
  */
 export function detectCopilotIntent(question, fallbackLang) {
@@ -474,10 +481,9 @@ function collectAlerts(ctx, { reminders, budget, when, weather, weatherByProject
   return { signals: signals.map((s, i) => ({ s, i })).sort((a, b) => b.s.score - a.s.score || a.i - b.i).map((x) => x.s), hasWeather };
 }
 
-function answerAlerts(lang, text, ctx, data) {
+function answerAlerts(lang, text, ctx, data, wxOnly = WEATHER_WORDS.test(text)) {
   const t = ALERT_TEXT[lang];
   const today = dayOf(data.when);
-  const wxOnly = WEATHER_WORDS.test(text);
   const { signals, hasWeather } = collectAlerts(ctx, data, wxOnly ? 'weather' : '');
   if (!signals.length && wxOnly && !hasWeather) data.pending = { type: 'weather', projectIds: ctx.scope.filter((p) => !isClosed(p) && p.id).slice(0, 3).map((p) => p.id) }; // the agent may refresh it ONCE (refreshCardWeathers)
   if (!signals.length) return wxOnly ? (hasWeather ? t.wxCalm : t.wxNone) : t.calm;
@@ -492,6 +498,47 @@ function answerAlerts(lang, text, ctx, data) {
     .join(' ');
 }
 
+const WEATHER_TEXT = {
+  es: { noPlace: 'No tengo la ubicación de {name}; añade la ciudad para ver el clima.', notFound: 'No encuentro la obra «{name}».' },
+  it: { noPlace: 'Non ho la posizione di {name}; aggiungi la città per vedere il meteo.', notFound: 'Non trovo il cantiere «{name}».' },
+  en: { noPlace: "I don't have a location for {name}; add the city to see the weather.", notFound: 'I can\'t find the job “{name}”.' },
+};
+// "…para el proyecto Dany esta semana": the words after the job marker; they stop at the first of these (a job name may still contain "de" and the like: longer prefixes are tried first)
+const JOB_MARK = /\b(?:proyecto|obra|cantiere|progetto|project|job|site)\s+(?:(?:de|del|di|of)\s+)?(.+)$/;
+const NAME_STOP = /^(?:hoy|manana|pasado|esta|este|estos|estas|la|el|los|las|para|por|con|en|del|de|y|oggi|domani|questa|questo|per|con|nel|il|today|tomorrow|this|next|for|in|at|on|and|the)$/;
+const titleCase = (v) => v.replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+
+/** The job a weather question names beyond the exact name ("el proyecto Dany" for "Casa Dany"): { status, project?, name? } or null when it names none. Never a guess. */
+function weatherTarget(text, ctx) {
+  if (ctx.named.length > 1) return { status: 'ambiguous' };
+  if (ctx.named.length === 1) return { status: 'ok', project: ctx.named[0] };
+  if (ctx.all) return null;
+  const words = (JOB_MARK.exec(text)?.[1] ?? '').split(' ').filter(Boolean);
+  const lead = words.findIndex((w) => NAME_STOP.test(w));
+  const head = lead === -1 ? words : words.slice(0, lead);
+  if (!head.length) return null;
+  const projects = ctx.list.filter((p) => typeof p.id === 'string' && p.id);
+  for (let n = Math.min(words.length, 6); n >= 1; n -= 1) {
+    const res = resolveTargetProject(projects, { targetName: words.slice(0, n).join(' ') });
+    if (res.status !== 'not_found') return res;
+  }
+  return { status: 'not_found', name: titleCase(head.join(' ')) };
+}
+
+/**
+ * A weather question: the forecast of ONE job (the named one, else the open one) or of the open jobs, and nothing else. A job without a place says so in ONE sentence; with nothing
+ * saved and no network the honest "not saved yet" sentence stays (answerAlerts, weather only). Budget, payments, expenses and health are never part of it.
+ */
+function answerWeather(lang, text, ctx, data) {
+  const w = WEATHER_TEXT[lang];
+  const target = weatherTarget(text, ctx);
+  if (target?.status === 'ambiguous') return LOGBOOK_TEXT[lang].ambiguous;
+  if (target?.status === 'not_found') return fill(w.notFound, { name: target.name ?? '—' });
+  const job = target?.project ?? (ctx.all ? null : ctx.open);
+  if (job && !weatherPlace(job, job.draft?.regionCode)) return fill(w.noPlace, { name: nameOfProject(job) || '—' });
+  return answerAlerts(lang, text, target?.project ? { ...ctx, named: [job], scope: [job] } : ctx, data, true);
+}
+
 /** The answer of an agenda question (reminders / alerts / logbook) for the data of the device; `{ handled: false }` when it cannot be answered. */
 function answerAgenda(found, text, opts, lang) {
   const when = Number.isFinite(opts.now) ? opts.now : Date.now();
@@ -501,7 +548,7 @@ function answerAgenda(found, text, opts, lang) {
   if (found.intent === 'audit') return { handled: true, text: answerAudit(found, text, opts, lang), source: 'local' };
   if (found.intent === 'nextwx') return answerNextWeather(language, text, opts, ctx, when);
   const said =
-    found.intent === 'reminders' ? answerReminders(language, ctx, data) : found.intent === 'logbook' ? answerLogbook(language, ctx, data) : answerAlerts(language, text, ctx, data);
+    found.intent === 'weather' ? answerWeather(language, text, ctx, data) : found.intent === 'reminders' ? answerReminders(language, ctx, data) : found.intent === 'logbook' ? answerLogbook(language, ctx, data) : answerAlerts(language, text, ctx, data);
   return { handled: true, text: said, source: 'local', ...(data.pending ? { pending: data.pending } : {}) };
 }
 
@@ -664,7 +711,7 @@ export function tryLocalCopilotAnswer(question, opts) {
     const found = matchIntent(itext);
     if (found?.intent === 'call') return answerCall(found, itext, isObject(opts) ? opts : {}, lang); // before the "other topic" gate: "llama al cliente" is about a person, not about money
     if (found) {
-      if (OTHER_TOPIC.test(text) || OPEN.test(found.hit.reduce((rest, h) => rest.replace(h, ' '), itext))) return NO;
+      if ((found.intent !== 'weather' && OTHER_TOPIC.test(text)) || OPEN.test(found.hit.reduce((rest, h) => rest.replace(h, ' '), itext))) return NO;
       return answerAgenda(found, itext, isObject(opts) ? opts : {}, lang);
     }
     if (OPEN.test(text) || OTHER_SCOPE.test(text) || OTHER_TOPIC.test(text)) return NO;
@@ -947,10 +994,12 @@ export function createGeminiCopilot({ getContext = () => '', getKey = getGeminiK
       const called = tryLocalCopilotAnswer(question, { ...(isObject(actionScope) ? actionScope : {}), ...(isObject(scope) ? scope : {}), projects: listed, activeProjectId: actionScope?.activeProjectId, lang, now: now() });
       if (called?.handled) return called.callTarget || called.callCandidates ? { text: called.text, source: 'local', ...(called.callTarget ? { callTarget: called.callTarget } : {}), ...(called.callCandidates ? { callCandidates: called.callCandidates } : {}) } : called.text;
     }
-    if (!photo && isObject(scope)) {
+    // a weather question is answered on the device even when only the action scope exists (never Gemini, never the figures of the job)
+    const localScope = isObject(scope) ? scope : !photo && isObject(actionScope) && matchIntent(intentText(question))?.intent === 'weather' ? actionScope : null;
+    if (!photo && localScope) {
       // the direct metrics of the open job are answered right here: no key, no network
-      const reminders = arr(scope.reminders).length ? scope.reminders : arr(actionScope?.reminders); // the agenda may live only in the action scope
-      const localOpts = { ...scope, reminders, lang, now: now() };
+      const reminders = arr(localScope.reminders).length ? localScope.reminders : arr(actionScope?.reminders); // the agenda may live only in the action scope
+      const localOpts = { ...localScope, reminders, lang, now: now() };
       const local = tryLocalCopilotAnswer(question, localOpts);
       if (local?.handled) {
         if (local.pending) {
