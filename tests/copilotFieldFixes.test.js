@@ -7,7 +7,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import AgentChat from '../src/components/AgentChat.jsx';
 import { I18nProvider } from '../src/lib/i18n.jsx';
-import { createGeminiCopilot, detectCopilotIntent, tryLocalCopilotAnswer } from '../src/lib/copilot.js';
+import { CONSTRUCTION_GUARDRAIL, createGeminiCopilot, detectCopilotIntent, tryLocalCopilotAnswer } from '../src/lib/copilot.js';
 import { applyCopilotAction, extractProposedAction, parseDirectVoiceAction, revertCopilotAction } from '../src/lib/copilotActions.js';
 import { buildCopilotContext } from '../src/lib/copilotContext.js';
 import { newProject } from '../src/lib/projects.js';
@@ -279,6 +279,102 @@ describe('parseDirectVoiceAction: everyday ways to register the client and its p
     expect(out).toMatchObject({ source: 'local', proposedAction: client('Daniel'), preview: { project: 'Dany' } });
     expect(out.preview.summary).toContain('Daniel');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('dictation (STT): the conjugations people really say are commands too (es / it / en)', () => {
+  const ctx = { projects: [DANY, QUINCHO], activeProjectId: DANY.id, now: NOW };
+  const field = (f, value) => ({ type: 'update_project_field', projectId: DANY.id, field: f, value });
+  const each = (list, expected) => {
+    for (const q of list) expect(parseDirectVoiceAction(q, ctx), q).toEqual(expected);
+  };
+  it('the client, in every verb form: imperative, 1st person, infinitive, clitic (with or without the accent)', () => {
+    each(
+      [
+        'registro el nombre del cliente como Daniel.',
+        'registrar el nombre del cliente como Daniel',
+        'regístrame el cliente como Daniel',
+        'registrame el cliente como Daniel',
+        'regístrale al cliente como Daniel',
+        'pongo el cliente como Daniel',
+        'ponle al cliente Daniel',
+        'poner al cliente como Daniel',
+        'guardo al cliente como Daniel',
+        'guardar el cliente como Daniel',
+        'anoto el cliente como Daniel',
+        'agrego el cliente como Daniel',
+        'asigno al cliente como Daniel',
+        'asígname el cliente como Daniel',
+        'cambio el cliente a Daniel',
+        'cámbiame el cliente a Daniel',
+        'actualizo el cliente a Daniel.',
+        'registro il cliente come Daniel',
+        'registrare il cliente come Daniel',
+        'metto il cliente come Daniel',
+        'salvo il cliente come Daniel',
+        'assegno il cliente come Daniel',
+        'imposto il cliente come Daniel',
+        'aggiorno il cliente a Daniel',
+        'cambio il cliente in Daniel',
+        'registering the client as Daniel',
+        'setting the client to Daniel',
+        'putting the client as Daniel',
+        'put the client as Daniel',
+        'saving the client as Daniel',
+        'changing the client to Daniel',
+        'updating the client to Daniel',
+        'assigning the client as Daniel',
+      ],
+      field('client', 'Daniel'),
+    );
+    each(['registro il cliente come Marco', 'registro il cliente come Marco.'], field('client', 'Marco'));
+  });
+  it('the phone and the city, same forms; the value comes back clean (no final dot)', () => {
+    each(['guardo el teléfono del cliente +56912345678', 'anoto el teléfono del cliente +56912345678.', 'pongo el teléfono del cliente +56912345678', 'registro el teléfono del cliente +56912345678', 'registro il telefono del cliente +56912345678', 'salvo il telefono del cliente +56912345678', 'saving the client phone as +56912345678', 'setting the client phone to +56912345678'], field('clientPhone', '+56912345678'));
+    each(['anoto la ciudad como Chiguayante', 'registro la ciudad como Chiguayante.', 'pongo la ciudad en Chiguayante', 'ponle la ciudad como Chiguayante', 'guardo la ciudad como Chiguayante', 'cambio la ciudad a Chiguayante.', 'registro la città come Chiguayante', 'imposto la città in Chiguayante', 'setting the city to Chiguayante', 'saving the city as Chiguayante'], field('cityOrRegion', 'Chiguayante'));
+  });
+  it('rename: renombro / cambio el nombre / rinomino / renaming (the final dot never stays in the name)', () => {
+    const rename = { type: 'rename_project', projectId: DANY.id, name: 'Casa Nueva' };
+    each(['renombro Dany a Casa Nueva', 'renombro Dany a Casa Nueva.', 'renombrar Dany a Casa Nueva', 'cambio el nombre de Dany a Casa Nueva.', 'cámbiame el nombre de Dany a Casa Nueva', 'rinomino Dany in Casa Nueva', 'cambio il nome di Dany in Casa Nueva', 'renaming Dany to Casa Nueva', 'changing the name of Dany to Casa Nueva', 'updating the name of Dany to Casa Nueva'], rename);
+  });
+  it('an abbreviation keeps its dots; a sentence dot does not', () => {
+    expect(parseDirectVoiceAction('registro el cliente como Constructora Sur S.A.', ctx)).toEqual(field('client', 'Constructora Sur S.A.'));
+    expect(parseDirectVoiceAction('registro el cliente como Constructora Sur.', ctx)).toEqual(field('client', 'Constructora Sur'));
+  });
+  it('questions and half sentences are NEVER a command', () => {
+    for (const q of ['¿quién es el cliente?', 'quién es el cliente', '¿falta registrar el cliente?', 'falta registrar el cliente', 'se me olvidó registrar el cliente', '¿registro el cliente como Daniel?', 'registro el cliente como Daniel?', 'who is the client?', 'chi è il cliente?', 'is the client missing?', '¿cuál es el teléfono del cliente?', 'what is the client phone?', 'registrar el cliente', 'pongo el cliente', 'cambio de cliente', 'cambio la ciudad', 'anoto la ciudad', '¿cuándo cambio la ciudad a Valdivia?']) {
+      expect(parseDirectVoiceAction(q, ctx), q).toBeNull();
+    }
+  });
+  it('without an open job nothing is proposed, whatever the conjugation', () => {
+    for (const q of ['registro el nombre del cliente como Daniel.', 'pongo el cliente como Daniel', 'anoto la ciudad como Chiguayante']) expect(parseDirectVoiceAction(q, { ...ctx, activeProjectId: null }), q).toBeNull();
+  });
+  it('the agent proposes them on the device in 0 ms: no key, no network', async () => {
+    seedKey(null);
+    for (const q of ['registro el nombre del cliente como Daniel.', 'pongo el cliente como Daniel', 'guardo al cliente como Daniel', 'registro il cliente come Daniel']) {
+      const fetchImpl = vi.fn();
+      const ask = createGeminiCopilot({ fetchImpl, getActionScope: () => ({ projects: [DANY, QUINCHO], reminders: [], activeProjectId: DANY.id }), now: () => NOW });
+      const t0 = Date.now();
+      const out = await ask(q, { lang: q.includes('il cliente') ? 'it' : 'es' });
+      expect(Date.now() - t0, q).toBeLessThan(100);
+      expect(out, q).toMatchObject({ source: 'local', proposedAction: field('client', 'Daniel') });
+      expect(fetchImpl, q).not.toHaveBeenCalled();
+    }
+  });
+  it('a complex order that does reach Gemini carries the action contract (blocks, fields incl. clientPhone, the dictation verbs)', async () => {
+    seedKey();
+    for (const word of ['<CUBRAX_ACTION>', 'update_project_field', 'client|cityOrRegion|clientPhone', 'registro/pongo/guardo/anoto/agrego/cambio', 'registra/metti/salva', 'register/set/save', 'nunca solo "falta registrar"']) expect(CONSTRUCTION_GUARDRAIL, word).toContain(word);
+    const bodies = [];
+    const fetchImpl = geminiFetch((url, init) => {
+      bodies.push(String(init.body));
+      return geminiReply('Listo, confirma.');
+    });
+    const ask = createGeminiCopilot({ fetchImpl, getActionScope: () => ({ projects: [DANY, QUINCHO], reminders: [], activeProjectId: DANY.id }), now: () => NOW });
+    await ask('registro el teléfono del cliente y además cambio la ciudad a Valdivia', { lang: 'es' });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('CUBRAX_ACTION');
+    expect(bodies[0]).toContain('clientPhone');
+    expect(bodies[0]).toContain('registro/pongo/guardo');
   });
 });
 

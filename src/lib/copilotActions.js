@@ -347,7 +347,26 @@ const QUOTES = /^["'«»“”‘’]+|["'«»“”‘’]+$/g;
 const THIS_JOB = /^(?:(?:este|esta|el|la|questo|questa|il|the|this)\s+)*(?:proyecto|obra|project|progetto|cantiere)(?:\s+(?:actual|abierto|abierta|aperto|current|open))?$/i;
 const NEW_VALUE_SEP = '\\s(?:a|al|in|to|como|as)\\s+';
 const OF_LEAD = /^\s*(?:de|del|di|of|for)\s+/i;
-const VALUE_LEAD = /^\s*(?:a|al|in|to|como|as)\s+(.+)$/i;
+const VALUE_LEAD = /^\s*(?:a|al|in|en|to|como|come|as)\s+(.+)$/i;
+
+// 14E: the EDIT VERBS, once. Dictation (STT) gives the imperative, the 1st person, the infinitive and clitic forms ("regístrame", "cámbiale", "pongo", "ponle"), with
+// or without the written accent. CHANGE_VERBS also rename; PUT_VERBS only register / set a value; RENAME_ONLY rename. Every parser of a field takes its verbs from here.
+const CHANGE_VERBS = [
+  'c[aá]mbi(?:a|o|ar|ame|ale|alo)|actualiz(?:a|o|ar)|actual[ií]z(?:ame|ale)|modific(?:a|o|ar|ame|ale)|m[oó]dific(?:ame|ale)', // es
+  'cambi(?:a|o|are)|aggiorn(?:a|o|are)|modific(?:a|o|are)', // it
+  'chang(?:e|ing)|updat(?:e|ing)|edit(?:ing)?', // en
+].join('|');
+const PUT_VERBS = [
+  'reg[ií]str(?:a|o|ar|ame|alo|ale)|p[oó]n(?:er|go|le|me|lo|ga)?|gu[aá]rd(?:a|o|ar|ame|alo|ale)|as[ií]gn(?:a|o|ar|ame|ale|alo)|an[oó]t(?:a|o|ar|ame|ale|alo)|agr[eé]g(?:a|o|ar|ame|ale|alo)|define|establece', // es
+  'registr(?:a|o|are)|mett(?:i|o|ere)|salv(?:a|o|are)|assegn(?:a|o|are)|impost(?:a|o|are)', // it
+  'register(?:ing)?|set(?:ting)?|put(?:ting)?|sav(?:e|ing)|assign(?:ing)?|record|enter', // en
+].join('|');
+const RENAME_ONLY = 'renombr(?:a|o|ar|ale)|rinomin(?:a|o|are)|renam(?:e|ing)';
+const EDIT_VERBS = `(?:${CHANGE_VERBS}|${PUT_VERBS})`;
+/** A question is never a command ("¿registro el cliente como Daniel?", "¿quién es el cliente?"). */
+const QUESTION = /^\s*¿|\?\s*$/;
+/** A dictated value without its final sentence dot ("Daniel." -> "Daniel"); an abbreviation ("S.A.") keeps its dots. */
+const endTrim = (v) => (/(?:\b\p{L}\.){2,}$/u.test(v) ? v : v.replace(/[.!]+$/, '').trim());
 
 /** The job a phrase names ("Casa Silva", "la obra Casa Silva", "este proyecto"): { project } | { abort } (ambiguous / no open job) | null (not a job). */
 function jobOf(phrase, ctx) {
@@ -377,26 +396,28 @@ function jobAndValue(body, ctx) {
   return found.length === 1 ? found[0] : null;
 }
 
-const RENAME_NAMED = re(`${LEAD}(?:cambia|cambiar|cambiale|modifica|modificar|modificare|change|edit|update)\\s+(?:(?:el|la|il|the|lo)\\s+)?(?:nombre|nome|name)\\s+(.+)$`);
-const RENAME_VERB = re(`${LEAD}(?:renombra|renombrar|rinomina|rinominare|rename)\\s+(.+)$`);
+const RENAME_NAMED = re(`${LEAD}(?:${CHANGE_VERBS})\\s+(?:(?:el|la|il|the|lo)\\s+)?(?:nombre|nome|name)\\s+(.+)$`);
+const RENAME_VERB = re(`${LEAD}(?:${RENAME_ONLY})\\s+(.+)$`);
 
 function parseRename(s, ctx) {
+  if (QUESTION.test(s)) return null;
   const named = s.match(RENAME_NAMED);
   const body = named ? named[1].replace(OF_LEAD, '') : (s.match(RENAME_VERB) || [])[1];
   const hit = body ? jobAndValue(body, ctx) : null;
-  const name = hit ? clean(hit.value, 60) : '';
+  const name = hit ? clean(endTrim(hit.value), 60) : '';
   return name ? { type: 'rename_project', projectId: hit.project.id, name } : null;
 }
 
-const FIELD_RE = re(`${LEAD}(?:cambia|cambiar|cambiale|modifica|modificar|modificare|actualiza|actualizar|aggiorna|aggiornare|change|update|set|edit)\\s+(?:(?:el|la|il|the|lo|my|mi)\\s+)?(cliente|client|customer|ciudad|city|citt[aà]|regi[oó]n|region|regione|ubicaci[oó]n)\\s+(.+)$`);
+const FIELD_RE = re(`${LEAD}${EDIT_VERBS}\\s+(?:(?:el|la|il|the|lo|my|mi)\\s+)?(cliente|client|customer|ciudad|city|citt[aà]|regi[oó]n|region|regione|ubicaci[oó]n)\\s+(.+)$`);
 const CITY_WORD = /^(?:ciudad|city|citt[aà]|regi[oó]n|region|regione|ubicaci[oó]n)$/i;
 
 function parseField(s, ctx) {
+  if (QUESTION.test(s)) return null;
   const m = s.match(FIELD_RE);
   if (!m) return null;
   const field = CITY_WORD.test(m[1]) ? 'cityOrRegion' : 'client';
   const bare = m[2].match(VALUE_LEAD); // "cambia el cliente a Pedro": the open job
-  const hit = bare ? { project: activeOf(ctx).project, value: bare[1].trim().replace(QUOTES, '').trim() } : OF_LEAD.test(m[2]) ? jobAndValue(m[2].replace(OF_LEAD, ''), ctx) : null;
+  const hit = bare ? { project: activeOf(ctx).project, value: endTrim(bare[1].trim().replace(QUOTES, '').trim()) } : OF_LEAD.test(m[2]) ? jobAndValue(m[2].replace(OF_LEAD, ''), ctx) : null;
   const value = hit?.project && hit.value ? (field === 'cityOrRegion' ? cleanCityOrRegion(hit.value) : clean(hit.value, 60)) : '';
   return value ? { type: 'update_project_field', projectId: hit.project.id, field, value } : null;
 }
@@ -407,7 +428,7 @@ const C_ART = '(?:(?:el|la|al|a\\s+la|il|lo|the|my|mi|su)\\s+)?';
 const C_CLIENT = '(?:cliente|client|customer)\\b';
 const C_NAME = `${C_ART}(?:(?:nombre|name|nome)\\s+(?:del|de\\s+la|de|of\\s+the|of|di)\\s+)?${C_CLIENT}(?:['’]s)?`;
 const C_PHONE = `${C_ART}(?:(?:tel[eé]fono|celular|m[oó]vil|n[uú]mero|phone(?:\\s+number)?|telefono|cellulare|numero)\\s+(?:del|de\\s+la|de|di|of\\s+the|of)\\s+${C_CLIENT}|${C_CLIENT}(?:['’]s)?\\s+(?:phone(?:\\s+number)?|telefono|tel[eé]fono|number|n[uú]mero))`;
-const C_VERB = '(?:registra|registrar|pon|poner|asigna|asignar|guarda|guardar|anota|anotar|define|establece|actualiza|actualizar|cambia|cambiar|registrare|imposta|impostare|salva|salvare|assegna|assegnare|aggiorna|aggiornare|register|set|save|put|assign|record|enter|update|change)';
+const C_VERB = EDIT_VERBS;
 const C_LINK = '(?:(?:como|a|al|en|to|as|come|in|es|is|è|e)\\s+|[:=]\\s*)';
 const C_VERB_RE = (who) => re(`${LEAD}${C_VERB}\\s+${who}\\s*(?:${C_LINK})?(?!\\s*(?:de|del|di|of)\\s)(.+)$`);
 const C_COPULA_RE = (who) => re(`${LEAD}${who}\\s+(?:se\\s+llama|si\\s+chiama|is\\s+called|is\\s+named|(es|is|[eè]))\\s+(.+)$`);
@@ -419,13 +440,14 @@ const NOT_A_NAME = /^(?:muy|bastante|demasiado|un|una|unos|unas|el|la|los|las|mi
 
 /** The phrase after the verb -> a clean value, or ''. `kind` 'phone' keeps a number; a name must be short and have no digits. */
 function clientValue(raw, kind) {
-  const value = String(raw ?? '').trim().replace(QUOTES, '').replace(/[.!?]+$/, '').trim();
+  const value = endTrim(String(raw ?? '').trim().replace(QUOTES, '').replace(/[?]+$/, '').trim());
   if (!value) return '';
   if (kind === 'phone') return validPhone(value);
   return /\d/.test(value) || value.split(/\s+/).length > 5 ? '' : clean(value, 60);
 }
 
 function parseClientRegister(s, ctx) {
+  if (QUESTION.test(s)) return null;
   const tries = [
     [PHONE_VERB_RE, 'phone', false],
     [CLIENT_VERB_RE, 'name', false],

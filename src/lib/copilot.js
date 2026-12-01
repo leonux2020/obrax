@@ -74,8 +74,9 @@ const CONSTRUCTION_SCOPE =
 
 /** The safe-action protocol (11B): Gemini only PROPOSES; the user confirms in the app. The block is parsed by copilotActions.extractProposedAction. */
 const ACTION_PROTOCOL = [
-  'Acciones: solo si el usuario lo pide explícitamente (anotar, gasto, recordatorio, renombrar obra, cambiar cliente/ciudad, quitar UN gasto o UNA nota; en la obra abierta o nombrada), responde en una línea y cierra con <CUBRAX_ACTION>{"type":"add_log|add_expense|add_reminder|remove_reminder|complete_reminder|rename_project|update_project_field|remove_expense|remove_log",...}</CUBRAX_ACTION>.',
-  'Campos: add_log {targetName?,text}; add_expense {targetName?,amount>0,description}; add_reminder {text,dueDate?:AAAA-MM-DD,targetName?}; remove_reminder|complete_reminder {reminderId}; rename_project {targetName?,name}; update_project_field {targetName?,field:client|cityOrRegion,value}; remove_expense {targetName?,last?|match?|amount?}; remove_log {targetName?,last?|match?}. Nunca borres obras ni listas. Aclara que falta la confirmación del usuario y nunca afirmes que ya está guardado.',
+  'Acciones: solo si lo pide explícitamente (anotar, gasto, recordatorio, renombrar obra, cambiar cliente/teléfono/ciudad, quitar UN gasto o UNA nota; en obra abierta o nombrada), responde en una línea y cierra con <CUBRAX_ACTION>{"type":"add_log|add_expense|add_reminder|remove_reminder|complete_reminder|rename_project|update_project_field|remove_expense|remove_log",...}</CUBRAX_ACTION>.',
+  'Dictado es/it/en: registro/pongo/guardo/anoto/agrego/cambio, registra/metti/salva, register/set/save = órdenes; nunca solo "falta registrar".',
+  'Campos: add_log {targetName?,text}; add_expense {targetName?,amount>0,description}; add_reminder {text,dueDate?:AAAA-MM-DD,targetName?}; remove_reminder|complete_reminder {reminderId}; rename_project {targetName?,name}; update_project_field {targetName?,field:client|cityOrRegion|clientPhone,value}; remove_expense {targetName?,last?|match?|amount?}; remove_log {targetName?,last?|match?}. Nunca borres obras ni listas. Indica que falta confirmación y nunca afirmes que ya está guardado.',
 ].join('\n');
 
 /** The fixed scope of the agent (~60 words): construction only; anything else is refused in one line and sent back to the job. + the action protocol. */
