@@ -15,7 +15,7 @@ import { getGeminiKey } from './geminiKey.js';
 import { DEFAULT_MODEL, FALLBACK_MODEL, thinkingFor } from './geminiRequests.js';
 import { baseOf } from './fx.js';
 import { dayOf, expensesTotal } from './ledger.js';
-import { extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
+import { EDIT_ACTION_TYPES, describeAction, extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
 import { computeBurnRate, computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js';
 import { isClosed } from './projects.js';
 import { budgetOf, dayWord, daysBetween, dayStamp, detectProjectBlindSpots, formatBlindSpotQuestion, formatMoney, RISK_WORDS, weatherRiskOf } from './copilotAudit.js'; // the auditor reads the weather from the CACHE only: nothing here asks the network
@@ -73,8 +73,8 @@ const CONSTRUCTION_SCOPE =
 
 /** The safe-action protocol (11B): Gemini only PROPOSES; the user confirms in the app. The block is parsed by copilotActions.extractProposedAction. */
 const ACTION_PROTOCOL = [
-  'Acciones: solo si el usuario pide explícitamente anotar en la bitácora, registrar un gasto o crear/borrar un recordatorio (en la obra abierta o nombrando otra), responde en una línea y cierra con <CUBRAX_ACTION>{"type":"add_log|add_expense|add_reminder|remove_reminder",...}</CUBRAX_ACTION>.',
-  'Campos: add_log {targetName?,text}; add_expense {targetName?,amount>0,description}; add_reminder {text,dueDate?:AAAA-MM-DD,targetName?}; remove_reminder {reminderId}. Aclara que falta la confirmación del usuario y nunca afirmes que ya está guardado.',
+  'Acciones: solo si el usuario lo pide explícitamente (anotar, gasto, recordatorio, renombrar obra, cambiar cliente/ciudad, quitar UN gasto o UNA nota; en la obra abierta o nombrada), responde en una línea y cierra con <CUBRAX_ACTION>{"type":"add_log|add_expense|add_reminder|remove_reminder|complete_reminder|rename_project|update_project_field|remove_expense|remove_log",...}</CUBRAX_ACTION>.',
+  'Campos: add_log {targetName?,text}; add_expense {targetName?,amount>0,description}; add_reminder {text,dueDate?:AAAA-MM-DD,targetName?}; remove_reminder|complete_reminder {reminderId}; rename_project {targetName?,name}; update_project_field {targetName?,field:client|cityOrRegion,value}; remove_expense {targetName?,last?|match?|amount?}; remove_log {targetName?,last?|match?}. Nunca borres obras ni listas. Aclara que falta la confirmación del usuario y nunca afirmes que ya está guardado.',
 ].join('\n');
 
 /** The fixed scope of the agent (~60 words): construction only; anything else is refused in one line and sent back to the job. + the action protocol. */
@@ -788,21 +788,23 @@ function previewProject(action, scope) {
   const activeId = scope.activeProjectId ?? scope.project?.id;
   let project = null;
   if (action.projectId) project = projects.find((p) => p?.id === action.projectId) ?? null;
-  else if (action.targetName || action.type === 'add_log' || action.type === 'add_expense') {
+  else if (action.targetName || action.type === 'add_log' || action.type === 'add_expense' || (EDIT_ACTION_TYPES.includes(action.type) && action.type !== 'complete_reminder')) {
     const r = resolveTargetProject(projects, { targetName: action.targetName, activeProjectId: activeId });
     project = r.status === 'ok' ? r.project : null;
   }
   return { project, name: nameOfProject(project) || flat(action.targetName) };
 }
 
-/** Data (strings only) for the confirmation card: { project?, amount?, reminder? }. */
-function previewOf(action, scope) {
+/** Data (strings only) for the confirmation card: { project?, amount?, reminder?, summary? }. `summary` (13B edits) is the whole line, already in the language asked. */
+function previewOf(action, scope, lang) {
   const { project, name } = previewProject(action, isObject(scope) ? scope : {});
+  const summary = EDIT_ACTION_TYPES.includes(action.type) ? describeAction({ projects: arr(scope?.projects), reminders: arr(scope?.reminders) }, action, { activeProjectId: scope?.activeProjectId ?? scope?.project?.id ?? null, lang }) : '';
   const reminder = action.type === 'remove_reminder' ? arr(scope?.reminders).find((r) => r?.id === action.reminderId) : null;
   return {
     ...(name ? { project: name } : {}),
     ...(action.type === 'add_expense' ? { amount: formatMoney(project, action.amount) } : {}),
     ...(reminder ? { reminder: flat(reminder.text) } : {}),
+    ...(summary ? { summary } : {}),
   };
 }
 
@@ -812,7 +814,7 @@ const proposalText = (question, lang) => PROPOSAL_TEXT[detectQuestionLang(questi
 function proposeLocally(question, scope, lang, when) {
   try {
     const action = parseDirectVoiceAction(question, { projects: arr(scope.projects), activeProjectId: scope.activeProjectId ?? scope.project?.id ?? null, reminders: arr(scope.reminders), now: when, lang });
-    return action ? { text: proposalText(question, lang), source: 'local', proposedAction: action, preview: previewOf(action, scope) } : null;
+    return action ? { text: proposalText(question, lang), source: 'local', proposedAction: action, preview: previewOf(action, scope, detectQuestionLang(question, lang)) } : null;
   } catch {
     return null; // silent healing: a command that cannot be read just goes on as a question
   }
@@ -828,7 +830,7 @@ function withProposal(answer, scope, question, lang) {
   }
   let preview = {};
   try {
-    preview = previewOf(action, scope);
+    preview = previewOf(action, scope, detectQuestionLang(question, lang));
   } catch {
     preview = {};
   }
@@ -886,7 +888,7 @@ export function normalizeReply(value) {
   }
   if (!isObject(value) || typeof value.text !== 'string') return plain('');
   const proposedAction = checked(value.proposedAction);
-  const preview = proposedAction && isObject(value.preview) ? Object.fromEntries(['project', 'amount', 'reminder'].filter((k) => typeof value.preview[k] === 'string' && value.preview[k]).map((k) => [k, value.preview[k]])) : null;
+  const preview = proposedAction && isObject(value.preview) ? Object.fromEntries(['project', 'amount', 'reminder', 'summary'].filter((k) => typeof value.preview[k] === 'string' && value.preview[k]).map((k) => [k, value.preview[k]])) : null;
   const callTarget = safeCallCard(value.callTarget);
   const callCandidates = arr(value.callCandidates).map(safeCallCard).filter(Boolean).slice(0, 3);
   return { ...plain(value.text), proposedAction, preview, ...(callTarget ? { callTarget } : {}), ...(callCandidates.length ? { callCandidates } : {}) };

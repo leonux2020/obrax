@@ -2,6 +2,7 @@ import { Fragment, createContext, useContext, useEffect, useRef, useState } from
 import { useI18n } from '../lib/i18n.jsx';
 import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang, hideActionTag, normalizeReply } from '../lib/copilot.js';
 import { sanitizeTelHref } from '../lib/copilotContacts.js';
+import { EDIT_ACTION_TYPES } from '../lib/copilotActions.js';
 import { ACCENTS, loadVoicePrefs, saveVoicePrefs, speakCopilotText, speechRecognitionLocale, stopCopilotSpeech } from '../lib/copilotVoice.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { PhotoError, compressImage } from '../lib/photos.js';
@@ -198,6 +199,8 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
   const describeProposal = ({ action, preview }) => {
     const project = preview?.project || '—';
     const due = action.dueDate ? ` · ${t('studio.chat.act.due', { date: action.dueDate })}` : '';
+    // edits / removals (13B): the app already wrote the whole line in the user's language; without it, only what is surely there (never a raw id)
+    if (EDIT_ACTION_TYPES.includes(action.type)) return preview?.summary || [preview?.project, action.name, action.value].filter(Boolean).join(' · ') || action.type;
     if (action.type === 'add_log') return t('studio.chat.act.add_log', { project, text: action.text });
     if (action.type === 'add_expense') return t('studio.chat.act.add_expense', { project, amount: preview?.amount || String(action.amount), text: action.description });
     if (action.type === 'remove_reminder') return t('studio.chat.act.remove_reminder', { text: preview?.reminder || action.reminderId });

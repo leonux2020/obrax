@@ -175,7 +175,7 @@ describe('the guardrail and buildCopilotSystemPrompt', () => {
   const words = (s) => s.trim().split(/\s+/).length;
   it('the guardrail is short (~60 words), construction-only, Chile / Italy, one-line refusal that redirects to the job', () => {
     expect(words(CONSTRUCTION_GUARDRAIL)).toBeGreaterThanOrEqual(40);
-    expect(words(CONSTRUCTION_GUARDRAIL)).toBeLessThanOrEqual(170); // (10C: the scope also says what is valid and mirrors the language; 11B: + the 2 compact lines of the <CUBRAX_ACTION> protocol)
+    expect(words(CONSTRUCTION_GUARDRAIL)).toBeLessThanOrEqual(180); // (10C: the scope also says what is valid and mirrors the language; 11B: + the 2 compact lines of the <CUBRAX_ACTION> protocol; 13B: + the 5 edit / remove types)
     expect(CONSTRUCTION_GUARDRAIL).toMatch(/construcci[oó]n/i);
     expect(CONSTRUCTION_GUARDRAIL).toMatch(/cubicaci[oó]n/i);
     expect(CONSTRUCTION_GUARDRAIL).toMatch(/Chile/);

@@ -5,12 +5,20 @@
 //   extractProposedAction - the <CUBRAX_ACTION>{...}</CUBRAX_ACTION> block a model may add to its reply, validated against a white list
 //   parseDirectVoiceAction - clear commands in es / it / en, parsed without AI; anything doubtful is null
 //   applyCopilotAction / revertCopilotAction - immutable apply + exact undo through a small JSON token
+//   describeAction - the one readable line of a proposal (the confirmation card), in the language asked
+// 13B: besides adding, an action may EDIT or REMOVE exactly ONE thing (rename a job, change its client / city, remove one expense or one logbook note, complete a reminder).
+// Deleting a project, emptying a list, or touching any field outside a strict white list is not possible: those payloads are not valid actions.
 import { EXPENSE_CATEGORIES, LEDGER_LIMITS, dayOf, normalizeExpenses, normalizeLogbook, withProjectContext } from './ledger.js';
-import { parseDay } from './projects.js';
+import { cleanCityOrRegion, parseDay } from './projects.js';
 import { sanitizeText } from './sanitize.js';
 
 /** The only things an action may do. Deleting a project (or anything else) is not on the list, by design. */
 export const ACTION_TYPES = Object.freeze(['add_log', 'add_expense', 'add_reminder', 'remove_reminder']);
+/** 13B: edit / remove ONE record. Listed apart so the original four stay exactly as they were. */
+export const EDIT_ACTION_TYPES = Object.freeze(['rename_project', 'update_project_field', 'remove_expense', 'remove_log', 'complete_reminder']);
+/** The only project fields an action may change: both really exist in the schema and survive `normalizeProject` (client lives in draft.project.client). The budget is NOT a stored field. */
+export const EDITABLE_FIELDS = Object.freeze(['client', 'cityOrRegion']);
+const ALLOWED_TYPES = Object.freeze([...ACTION_TYPES, ...EDIT_ACTION_TYPES]);
 const REMINDER_LIMIT = 200;
 const ID_RE = /^[a-z0-9]{4,24}$/;
 const REMINDER_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -98,11 +106,55 @@ const CLEANERS = {
     return text ? { type: 'add_reminder', ...target(r), text, ...optional('dueDate', validDay(r.dueDate)) } : null;
   },
   remove_reminder: (r) => (typeof r.reminderId === 'string' && REMINDER_ID_RE.test(r.reminderId) ? { type: 'remove_reminder', reminderId: r.reminderId } : null),
+  complete_reminder: (r) => (typeof r.reminderId === 'string' && REMINDER_ID_RE.test(r.reminderId) ? { type: 'complete_reminder', reminderId: r.reminderId } : null),
+  rename_project: (r) => {
+    const name = typeof r.name === 'string' ? clean(r.name, 60) : '';
+    return name ? { type: 'rename_project', ...target(r), name } : null;
+  },
+  update_project_field: (r) => {
+    if (typeof r.field !== 'string' || !EDITABLE_FIELDS.includes(r.field) || typeof r.value !== 'string') return null;
+    const value = r.field === 'cityOrRegion' ? cleanCityOrRegion(r.value) : clean(r.value, 60);
+    return value ? { type: 'update_project_field', ...target(r), field: r.field, value } : null;
+  },
+  remove_expense: (r) => {
+    const sel = selectorOf(r, 'expenseId', true);
+    return sel ? { type: 'remove_expense', ...target(r), ...sel } : null;
+  },
+  remove_log: (r) => {
+    const sel = selectorOf(r, 'entryId', false);
+    return sel ? { type: 'remove_log', ...target(r), ...sel } : null;
+  },
 };
+
+const given = (v) => v !== undefined && v !== null;
+/**
+ * WHICH single record: by id, "the last one", a text it contains, (expenses) its amount. A selector that is present but unreadable invalidates the whole action
+ * (a broken id must never quietly become "the last one"); no selector at all is invalid too: there is no "remove them all".
+ */
+function selectorOf(r, idKey, withAmount) {
+  const out = {};
+  if (given(r[idKey])) {
+    if (typeof r[idKey] !== 'string' || !ID_RE.test(r[idKey])) return null;
+    out[idKey] = r[idKey];
+  }
+  if (given(r.last) && typeof r.last !== 'boolean') return null;
+  if (r.last === true) out.last = true;
+  if (given(r.match)) {
+    const match = typeof r.match === 'string' ? clean(r.match, 60) : '';
+    if (!match) return null;
+    out.match = match;
+  }
+  if (withAmount && given(r.amount)) {
+    const amount = parseAmount(r.amount);
+    if (amount === null) return null;
+    out.amount = amount;
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 /** The action with only its known fields, or null (unknown type, missing text, amount <= 0…). */
 function validateAction(raw) {
-  if (!isObj(raw) || typeof raw.type !== 'string' || !ACTION_TYPES.includes(raw.type)) return null;
+  if (!isObj(raw) || typeof raw.type !== 'string' || !ALLOWED_TYPES.includes(raw.type)) return null;
   return CLEANERS[raw.type](raw);
 }
 
@@ -285,6 +337,189 @@ function parseRemoveReminder(s, ctx) {
   return hits.length === 1 ? { type: 'remove_reminder', reminderId: hits[0].id } : null;
 }
 
+// ---- 13B: edit / remove one thing -------------------------------------------------------------------------------------------------------------------
+const QUOTES = /^["'«»“”‘’]+|["'«»“”‘’]+$/g;
+const THIS_JOB = /^(?:(?:este|esta|el|la|questo|questa|il|the|this)\s+)*(?:proyecto|obra|project|progetto|cantiere)(?:\s+(?:actual|abierto|abierta|aperto|current|open))?$/i;
+const NEW_VALUE_SEP = '\\s(?:a|al|in|to|como|as)\\s+';
+const OF_LEAD = /^\s*(?:de|del|di|of|for)\s+/i;
+const VALUE_LEAD = /^\s*(?:a|al|in|to|como|as)\s+(.+)$/i;
+
+/** The job a phrase names ("Casa Silva", "la obra Casa Silva", "este proyecto"): { project } | { abort } (ambiguous / no open job) | null (not a job). */
+function jobOf(phrase, ctx) {
+  const text = phrase.trim();
+  if (!text) return null;
+  if (THIS_JOB.test(text)) {
+    const a = activeOf(ctx);
+    return a.status === 'ok' ? { project: a.project } : { abort: true };
+  }
+  const marker = MARKER.test(text);
+  const r = byName(ctx, text.replace(MARKER, ''));
+  if (r.status === 'ok') return { project: r.project, exact: fold(titleOf(r.project)) === fold(text.replace(MARKER, '')) };
+  return r.status === 'ambiguous' || marker ? { abort: true } : null;
+}
+
+/** "<job> a <value>": every connector is tried (a name may contain "a"); ONE exact title wins, else the only known job; anything else is null. { project, value } or null. */
+function jobAndValue(body, ctx) {
+  const sep = new RegExp(NEW_VALUE_SEP, 'gi');
+  const found = [];
+  for (let m = sep.exec(body); m; m = sep.exec(body)) {
+    const value = body.slice(m.index + m[0].length).trim().replace(QUOTES, '').trim();
+    const job = value ? jobOf(body.slice(0, m.index), ctx) : null;
+    if (job?.project) found.push({ project: job.project, value, exact: job.exact === true || THIS_JOB.test(body.slice(0, m.index).trim()) });
+  }
+  const exact = found.filter((f) => f.exact);
+  if (exact.length) return exact.length === 1 ? exact[0] : null; // two exact readings ("Casa" + "la Playa a…" / "Casa a la Playa"): never a guess
+  return found.length === 1 ? found[0] : null;
+}
+
+const RENAME_NAMED = re(`${LEAD}(?:cambia|cambiar|cambiale|modifica|modificar|modificare|change|edit|update)\\s+(?:(?:el|la|il|the|lo)\\s+)?(?:nombre|nome|name)\\s+(.+)$`);
+const RENAME_VERB = re(`${LEAD}(?:renombra|renombrar|rinomina|rinominare|rename)\\s+(.+)$`);
+
+function parseRename(s, ctx) {
+  const named = s.match(RENAME_NAMED);
+  const body = named ? named[1].replace(OF_LEAD, '') : (s.match(RENAME_VERB) || [])[1];
+  const hit = body ? jobAndValue(body, ctx) : null;
+  const name = hit ? clean(hit.value, 60) : '';
+  return name ? { type: 'rename_project', projectId: hit.project.id, name } : null;
+}
+
+const FIELD_RE = re(`${LEAD}(?:cambia|cambiar|cambiale|modifica|modificar|modificare|actualiza|actualizar|aggiorna|aggiornare|change|update|set|edit)\\s+(?:(?:el|la|il|the|lo|my|mi)\\s+)?(cliente|client|customer|ciudad|city|citt[aà]|regi[oó]n|region|regione|ubicaci[oó]n)\\s+(.+)$`);
+const CITY_WORD = /^(?:ciudad|city|citt[aà]|regi[oó]n|region|regione|ubicaci[oó]n)$/i;
+
+function parseField(s, ctx) {
+  const m = s.match(FIELD_RE);
+  if (!m) return null;
+  const field = CITY_WORD.test(m[1]) ? 'cityOrRegion' : 'client';
+  const bare = m[2].match(VALUE_LEAD); // "cambia el cliente a Pedro": the open job
+  const hit = bare ? { project: activeOf(ctx).project, value: bare[1].trim().replace(QUOTES, '').trim() } : OF_LEAD.test(m[2]) ? jobAndValue(m[2].replace(OF_LEAD, ''), ctx) : null;
+  const value = hit?.project && hit.value ? (field === 'cityOrRegion' ? cleanCityOrRegion(hit.value) : clean(hit.value, 60)) : '';
+  return value ? { type: 'update_project_field', projectId: hit.project.id, field, value } : null;
+}
+
+// which ONE expense / note: the open job or "… en Casa Silva", "el último", a word it contains, (expenses) its amount. Anything unclear is null.
+const DEL_VERB = '(?:quita|quitar|borra|borrar|elimina|eliminar|saca|sacar|rimuovi|rimuovere|cancella|cancellare|togli|togliere|remove|delete|erase|drop)';
+const DEL_ART = "(?:(?:el|la|un|una|the|a|il|lo|mi|my|este|esta|ese|esa)\\s+|l['’]\\s*){0,2}";
+const LAST_WORD = '(?:[uú]ltim[oa]|last|latest|most\\s+recent|m[aá]s\\s+reciente|pi[uù]\\s+recente)\\s+';
+const EXPENSE_DEL = re(`${LEAD}${DEL_VERB}\\s+${DEL_ART}(${LAST_WORD})?(?:gasto|spesa|expense|cost)\\b(.*)$`);
+const LOG_PREFIX = '(?:(?:bit[aá]cora|diario|logbook|log|journal|site\\s+log)\\s+)?';
+const LOG_NOUN = '(?:nota|apunte|anotaci[oó]n|entrada|registro|note|entry|annotazione|voce)';
+const LOG_BOOK = '(?:\\s+(?:de|del|di|of|in|en|nel|from)\\s+(?:(?:la|el|il|the)\\s+)?(?:bit[aá]cora|diario(?:\\s+di\\s+cantiere)?|logbook|log\\s*book|site\\s+log|journal))?';
+const LOG_DEL = re(`${LEAD}${DEL_VERB}\\s+${DEL_ART}(${LAST_WORD})?${LOG_PREFIX}${LOG_NOUN}\\b${LOG_BOOK}(.*)$`);
+const SAYS_LEAD = /^\s*(?:que\s+dice|que\s+menciona|che\s+dice|that\s+says|saying|about|sobre|dice)\s+(.+)$/i;
+const SCOPE_LEAD = /^\s*(en|in|nel|nella|nello|at|on|de|del|della|di|of|from|for)\s+(.+)$/i;
+const PLACE_PREP = /^(?:en|in|nel|nella|nello|at|on)$/i;
+const AMOUNT_ONLY = re(`^[$€£]?\\s*(\\d[\\d.,]*)(?:\\s*(?:${CURRENCY}))?$`);
+
+/** "de cemento en Casa Silva" / "de Casa Silva" / "que dice lluvia" -> { project?, text } | { abort }. A bare "de <name>" is a job only on an EXACT title ("de cemento" is a word). */
+function scopeAndText(rest, ctx) {
+  const says = rest.match(SAYS_LEAD);
+  const lead = says ? null : rest.match(SCOPE_LEAD);
+  const body = (says ? says[1] : lead ? lead[2] : rest).trim();
+  if (!body) return { text: '' };
+  const found = trailingProject(body, ctx);
+  if (found?.abort) return { abort: true };
+  if (found) return { project: found.project, text: found.description };
+  if (lead) {
+    const marker = MARKER.test(body);
+    const name = body.replace(MARKER, '');
+    const r = byName(ctx, name);
+    const strict = !PLACE_PREP.test(lead[1]) && !marker;
+    if (r.status === 'ok' && (!strict || fold(titleOf(r.project)) === fold(name))) return { project: r.project, text: '' };
+    if ((r.status === 'ambiguous' && !strict) || (marker && r.status !== 'ok')) return { abort: true };
+  }
+  return { text: body };
+}
+
+const textOfExpense = (e) => `${e.description ?? ''} ${e.supplier ?? ''}`;
+const textOfLog = (e) => String(e.text ?? '');
+
+/** The ONE record a selector means: { record, index } | { reason: 'not_found' | 'ambiguous' }. "last" is the newest by date; two at the same instant are ambiguous. */
+function pickRecord(list, sel, textOf) {
+  if (sel.id) {
+    const index = list.findIndex((r) => isObj(r) && r.id === sel.id);
+    return index < 0 ? { reason: 'not_found' } : { record: list[index], index };
+  }
+  let rows = list.map((record, index) => ({ record, index })).filter((x) => isObj(x.record));
+  if (sel.match) {
+    const want = tokens(sel.match);
+    if (!want.length) return { reason: 'not_found' };
+    rows = rows.filter((x) => want.every((t) => fold(textOf(x.record)).includes(t)));
+  }
+  if (sel.amount !== undefined) rows = rows.filter((x) => Number(x.record.amount) === sel.amount);
+  if (!rows.length) return { reason: 'not_found' };
+  if (sel.last) {
+    const newest = Math.max(...rows.map((x) => Number(x.record.at) || 0));
+    const top = rows.filter((x) => (Number(x.record.at) || 0) === newest);
+    return top.length === 1 ? top[0] : { reason: 'ambiguous' };
+  }
+  return rows.length === 1 ? rows[0] : { reason: 'ambiguous' };
+}
+
+const REMOVAL = {
+  expense: { type: 'remove_expense', listKey: 'expenses', idKey: 'expenseId', textOf: textOfExpense },
+  log: { type: 'remove_log', listKey: 'logbook', idKey: 'entryId', textOf: textOfLog },
+};
+
+function parseRemoval(kind, m, ctx) {
+  const rule = REMOVAL[kind];
+  const sc = scopeAndText(m[2], ctx);
+  const project = sc.abort ? null : sc.project || activeOf(ctx).project;
+  if (!project) return null;
+  const sel = m[1] ? { last: true } : {};
+  const text = sc.text.trim();
+  const amount = kind === 'expense' && text ? text.match(AMOUNT_ONLY) : null;
+  if (amount) {
+    sel.amount = parseAmount(amount[1]);
+    if (sel.amount === null) return null;
+  } else if (text) sel.match = text;
+  if (!sel.last && sel.match === undefined && sel.amount === undefined) return null; // "borra el gasto": which one? never a guess
+  const pick = pickRecord(arr(project[rule.listKey]), sel, rule.textOf);
+  if (!pick.record || (kind === 'log' && pick.record.photo === true)) return null; // a note with a photo is never proposed: its picture would be orphaned
+  return { type: rule.type, projectId: project.id, [rule.idKey]: pick.record.id };
+}
+
+const parseRemoveExpense = (s, ctx) => {
+  const m = s.match(EXPENSE_DEL);
+  return m ? parseRemoval('expense', m, ctx) : null;
+};
+const parseRemoveLog = (s, ctx) => {
+  const m = s.match(LOG_DEL);
+  return m ? parseRemoval('log', m, ctx) : null;
+};
+
+// completing a reminder: "marca como hecho el recordatorio de…" or a clear "ya llamé al eléctrico" that matches ONE open reminder (the verb tells "llamar" from "pagar")
+const COMPLETE_RE = re(`${LEAD}(marca|marcar|da\\s+por|segna|segnare|mark|check\\s+off|tick\\s+off|completa|completar|completare|termina|terminar|concludi|complete|finish)\\b(.*)$`);
+const COMPLETING_VERB = /^(?:completa|completar|completare|termina|terminar|concludi|complete|finish)$/i;
+const REMINDER_NOUN = /\b(?:recordatorio|promemoria|reminder)\b/i;
+const DONE_WORDS = /\b(?:hecho|hecha|listo|lista|completad[oa]|cumplid[oa]|terminad[oa]|fatto|fatta|completato|completata|done|completed|finished)\b/i;
+const NOISE = new Set(['recordatorio', 'promemoria', 'reminder', 'hecho', 'hecha', 'listo', 'lista', 'completado', 'completada', 'cumplido', 'cumplida', 'terminado', 'terminada', 'fatto', 'fatta', 'completato', 'completata', 'done', 'completed', 'finished', 'como', 'come', 'as', 'por', 'mi', 'my', 'sobre', 'about', 'este', 'ese', 'this', 'su', 'on']);
+const YA_RES = [
+  new RegExp(`${LEAD}ya\\s+(\\p{L}+)\\s+(.+)$`, 'isu'),
+  new RegExp(`${LEAD}(?:ho\\s+)?gi[aà]\\s+(\\p{L}+)\\s+(.+)$`, 'isu'),
+  new RegExp(`${LEAD}i(?:['’]ve|\\s+have)?\\s+(?:already|just)\\s+(\\p{L}+)\\s+(.+)$`, 'isu'),
+];
+const openReminders = (ctx) => ctx.reminders.filter((r) => isObj(r) && typeof r.id === 'string' && r.done !== true && typeof r.text === 'string');
+const completion = (hits) => (hits.length === 1 ? { type: 'complete_reminder', reminderId: hits[0].id } : null);
+
+function parseCompleteReminder(s, ctx) {
+  const m = s.match(COMPLETE_RE);
+  if (m) {
+    const body = m[2];
+    if (!REMINDER_NOUN.test(body) || !(COMPLETING_VERB.test(m[1]) || DONE_WORDS.test(body))) return null;
+    const wanted = tokens(body).filter((t) => !NOISE.has(t));
+    return wanted.length ? completion(openReminders(ctx).filter((r) => wanted.every((t) => fold(r.text).includes(t)))) : null;
+  }
+  for (const ya of YA_RES) {
+    const y = s.match(ya);
+    if (!y) continue;
+    const stem = fold(y[1]).slice(0, 3);
+    const wanted = tokens(y[2]);
+    if (stem.length < 3 || !wanted.length) return null;
+    return completion(openReminders(ctx).filter((r) => wanted.every((t) => fold(r.text).includes(t)) && fold(r.text).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(stem))));
+  }
+  return null;
+}
+
 /**
  * A clear command (es / it / en) -> an action, or null. Never guesses an amount, never deletes a project, and a project name that is
  * unknown or ambiguous makes the whole command null (the caller can then ask).
@@ -294,12 +529,23 @@ export function parseDirectVoiceAction(text, options) {
   const s = typeof text === 'string' ? text.normalize('NFC').trim() : '';
   if (!s || s.length > 600) return null;
   const ctx = { projects: arr(o.projects), active: o.activeProjectId, now: o.now, reminders: arr(o.reminders) };
-  return parseRemoveReminder(s, ctx) || parseReminder(s, ctx) || parseExpense(s, ctx) || parseLog(s, ctx);
+  return (
+    parseRemoveReminder(s, ctx) ||
+    parseCompleteReminder(s, ctx) ||
+    parseRename(s, ctx) ||
+    parseField(s, ctx) ||
+    parseRemoveExpense(s, ctx) ||
+    parseRemoveLog(s, ctx) ||
+    parseReminder(s, ctx) ||
+    parseExpense(s, ctx) ||
+    parseLog(s, ctx)
+  );
 }
 
 // ---- 6. apply + undo ------------------------------------------------------------------------------------------------------
 const TOKEN_V = 1;
 
+const FIELD_WORD = { es: { client: 'el cliente', cityOrRegion: 'la ciudad' }, it: { client: 'il cliente', cityOrRegion: 'la città' }, en: { client: 'client', cityOrRegion: 'city' } };
 const SAID = {
   es: {
     log: (n) => `Anotado en la bitácora de ${n}.`,
@@ -307,6 +553,11 @@ const SAID = {
     reminder: (t, d) => `Recordatorio creado: ${t}${d ? ` (${d})` : ''}.`,
     removed: (t) => `Recordatorio eliminado: ${t}.`,
     undone: 'Acción deshecha.',
+    renamed: (a, b) => `Obra renombrada: «${a}» a «${b}».`,
+    field: (n, f, v) => `Listo: ${FIELD_WORD.es[f]} de ${n} ahora es «${v}».`,
+    expenseOut: (n, a, d) => `Gasto de ${a} quitado de ${n}: ${d}.`,
+    logOut: (n, t) => `Nota quitada de la bitácora de ${n}: «${t}».`,
+    completed: (t) => `Recordatorio completado: ${t}.`,
   },
   it: {
     log: (n) => `Annotato nel diario di ${n}.`,
@@ -314,6 +565,11 @@ const SAID = {
     reminder: (t, d) => `Promemoria creato: ${t}${d ? ` (${d})` : ''}.`,
     removed: (t) => `Promemoria eliminato: ${t}.`,
     undone: 'Azione annullata.',
+    renamed: (a, b) => `Cantiere rinominato: «${a}» in «${b}».`,
+    field: (n, f, v) => `Fatto: ${FIELD_WORD.it[f]} di ${n} ora è «${v}».`,
+    expenseOut: (n, a, d) => `Spesa di ${a} rimossa da ${n}: ${d}.`,
+    logOut: (n, t) => `Nota rimossa dal diario di ${n}: «${t}».`,
+    completed: (t) => `Promemoria completato: ${t}.`,
   },
   en: {
     log: (n) => `Added to the logbook of ${n}.`,
@@ -321,6 +577,11 @@ const SAID = {
     reminder: (t, d) => `Reminder created: ${t}${d ? ` (${d})` : ''}.`,
     removed: (t) => `Reminder removed: ${t}.`,
     undone: 'Action undone.',
+    renamed: (a, b) => `Project renamed: “${a}” to “${b}”.`,
+    field: (n, f, v) => `Done: the ${FIELD_WORD.en[f]} of ${n} is now “${v}”.`,
+    expenseOut: (n, a, d) => `Expense of ${a} removed from ${n}: ${d}.`,
+    logOut: (n, t) => `Note removed from the logbook of ${n}: “${t}”.`,
+    completed: (t) => `Reminder completed: ${t}.`,
   },
 };
 const sayOf = (lang) => SAID[lang] || SAID.es;
@@ -406,11 +667,119 @@ function applyRemoveReminder(st, action, o) {
   return done(st.projects, st.reminders.filter((_, i) => i !== index), token, sayOf(o.lang).removed(clean(removed.text, 200)));
 }
 
-const APPLIERS = { add_log: applyLog, add_expense: applyExpense, add_reminder: applyAddReminder, remove_reminder: applyRemoveReminder };
+
+// ---- 13B appliers: edit / remove ONE thing --------------------------------------------------------------------------------------------------------------
+const unknown = (project) => !isObj(project?.draft?.project);
+const FIELDS = {
+  name: { read: (p) => p.draft.project.name, patch: (p, v) => ({ draft: { ...p.draft, project: { ...p.draft.project, name: v } } }), back: (p, v) => ({ ...p, draft: { ...p.draft, project: { ...p.draft.project, name: v } } }) },
+  client: { read: (p) => p.draft.project.client, patch: (p, v) => ({ draft: { ...p.draft, project: { ...p.draft.project, client: v } } }), back: (p, v) => ({ ...p, draft: { ...p.draft, project: { ...p.draft.project, client: v } } }) },
+  // like ProjectSheet: typing a new place clears the coordinates (they belonged to the old one); Deshacer brings both back
+  cityOrRegion: { read: (p) => (typeof p.cityOrRegion === 'string' ? p.cityOrRegion : ''), patch: (p, v) => ({ cityOrRegion: v, location: null }), back: (p, v) => ({ ...p, cityOrRegion: v }) },
+};
+const jsonCopy = (v) => JSON.parse(JSON.stringify(v));
+
+/** The new stamp + the token that puts the value (and, for the city, the coordinates) back. */
+function editField({ st, project, field, value, now, kind, summary }) {
+  if (unknown(project)) return fail(st, 'invalid_action');
+  const io = FIELDS[field];
+  const prev = io.read(project);
+  if (prev === value) return fail(st, 'no_change');
+  const next = { ...touch(project, now), ...io.patch(project, value) };
+  const token = { v: TOKEN_V, kind, projectId: project.id, field, prev, applied: value, hadLocation: 'location' in project, prevLocation: jsonCopy(project.location ?? null), hadStamp: 'updatedAt' in project, prevUpdatedAt: project.updatedAt ?? null, appliedUpdatedAt: now };
+  return done(replaceProject(st.projects, project.id, next), st.reminders, token, summary(prev));
+}
+
+function applyRename(st, action, o, now) {
+  const hit = projectFor(action, st, o);
+  if (!hit.project) return fail(st, hit.reason, hit.candidates ? { candidates: hit.candidates } : {});
+  const taken = projectsOf(st.projects).some((p) => p.id !== hit.project.id && fold(titleOf(p)) === fold(action.name));
+  if (taken) return fail(st, 'duplicate');
+  return editField({ st, project: hit.project, field: 'name', value: action.name, now, kind: 'rename_project', summary: (prev) => sayOf(o.lang).renamed(prev.trim() || '—', action.name) });
+}
+
+function applyField(st, action, o, now) {
+  const hit = projectFor(action, st, o);
+  if (!hit.project) return fail(st, hit.reason, hit.candidates ? { candidates: hit.candidates } : {});
+  return editField({ st, project: hit.project, field: action.field, value: action.value, now, kind: 'update_project_field', summary: () => sayOf(o.lang).field(nameOfProject(hit.project), action.field, action.value) });
+}
+
+/** Undo of an edit: only while the value is still the one this action wrote (never over a newer edit of the user). */
+function revertField(st, token) {
+  const project = projectsOf(st.projects).find((p) => p.id === token.projectId);
+  const io = Object.prototype.hasOwnProperty.call(FIELDS, token.field) ? FIELDS[token.field] : null;
+  if (!project || !io || unknown(project) || typeof token.prev !== 'string') return fail(st, 'not_found');
+  if (io.read(project) !== token.applied) return fail(st, 'changed');
+  let next = io.back(project, token.prev);
+  if (token.field === 'cityOrRegion') {
+    if (token.hadLocation) next = { ...next, location: isObj(token.prevLocation) ? jsonCopy(token.prevLocation) : null };
+    else delete next.location;
+  }
+  return done(replaceProject(st.projects, project.id, settleStamp(project, next, token)), st.reminders, null, '');
+}
+
+/** Removes ONE record chosen by the selector (never a guess) and builds the token that puts it back in the very same place. */
+function applyRemoval(listKey) {
+  const rule = listKey === 'expenses' ? REMOVAL.expense : REMOVAL.log;
+  return (st, action, o, now) => {
+    const hit = projectFor(action, st, o);
+    if (!hit.project) return fail(st, hit.reason, hit.candidates ? { candidates: hit.candidates } : {});
+    const project = hit.project;
+    const sel = { id: action[rule.idKey], last: action.last === true, match: action.match, amount: action.amount };
+    const pick = pickRecord(arr(project[listKey]), sel, rule.textOf);
+    if (!pick.record) return fail(st, pick.reason);
+    if (listKey === 'logbook' && pick.record.photo === true) return fail(st, 'has_photo');
+    const list = arr(project[listKey]);
+    const next = { ...touch(project, now), [listKey]: list.filter((_, i) => i !== pick.index) };
+    const token = { v: TOKEN_V, kind: rule.type, projectId: project.id, record: jsonCopy(pick.record), index: pick.index, hadStamp: 'updatedAt' in project, prevUpdatedAt: project.updatedAt ?? null, appliedUpdatedAt: now };
+    const n = nameOfProject(project);
+    const said = listKey === 'expenses' ? sayOf(o.lang).expenseOut(n, money(Number(pick.record.amount), o.lang), clean(pick.record.description, 120)) : sayOf(o.lang).logOut(n, short(pick.record.text));
+    return done(replaceProject(st.projects, project.id, next), st.reminders, token, said);
+  };
+}
+
+/** Undo of a removal: the record goes back to its original position (clamped to the list that exists now), unless it is already there. */
+function revertRemoval(listKey) {
+  return (st, token) => {
+    const project = projectsOf(st.projects).find((p) => p.id === token.projectId);
+    const back = token.record;
+    if (!project || !isObj(back) || typeof back.id !== 'string' || !ID_RE.test(back.id)) return fail(st, 'not_found');
+    const list = arr(project[listKey]);
+    if (list.some((e) => e?.id === back.id)) return fail(st, 'not_found');
+    if (list.length >= LEDGER_LIMITS[listKey]) return fail(st, 'limit');
+    const at = Math.min(Math.max(Number(token.index) || 0, 0), list.length);
+    const next = { ...project, [listKey]: [...list.slice(0, at), jsonCopy(back), ...list.slice(at)] };
+    return done(replaceProject(st.projects, project.id, settleStamp(project, next, token)), st.reminders, null, '');
+  };
+}
+
+function applyComplete(st, action, o) {
+  const index = st.reminders.findIndex((r) => isObj(r) && r.id === action.reminderId && r.done !== true);
+  if (index < 0) return fail(st, 'not_found');
+  const before = st.reminders[index];
+  const token = { v: TOKEN_V, kind: 'complete_reminder', reminder: jsonCopy(before), index };
+  return done(st.projects, st.reminders.map((r, i) => (i === index ? { ...r, done: true } : r)), token, sayOf(o.lang).completed(clean(before.text, 200)));
+}
+
+const short = (text) => {
+  const t = clean(text, 400);
+  return t.length > 60 ? `${t.slice(0, 59).trimEnd()}…` : t;
+};
+
+const APPLIERS = {
+  add_log: applyLog,
+  add_expense: applyExpense,
+  add_reminder: applyAddReminder,
+  remove_reminder: applyRemoveReminder,
+  rename_project: applyRename,
+  update_project_field: applyField,
+  remove_expense: applyRemoval('expenses'),
+  remove_log: applyRemoval('logbook'),
+  complete_reminder: applyComplete,
+};
 
 /**
  * Applies a (validated again) action to { projects, reminders } WITHOUT touching them: returns { ok, projects, reminders, undoToken, summary }.
- * When it refuses ({ ok: false, reason }) the very same arrays come back. reason: invalid_action | invalid_now | not_found | ambiguous | limit.
+ * When it refuses ({ ok: false, reason }) the very same arrays come back. reason: invalid_action | invalid_now | not_found | ambiguous | limit | no_change | duplicate | has_photo.
  */
 export function applyCopilotAction(state, action, options) {
   const o = isObj(options) ? options : {};
@@ -421,6 +790,14 @@ export function applyCopilotAction(state, action, options) {
   return APPLIERS[valid.type](st, valid, o, o.now);
 }
 
+/** The project's stamp goes back to what it was, but only if nobody touched the project since the action. */
+function settleStamp(project, next, token) {
+  if (project.updatedAt !== token.appliedUpdatedAt) return next;
+  if (token.hadStamp) return { ...next, updatedAt: token.prevUpdatedAt };
+  const { updatedAt, ...rest } = next; // eslint-disable-line no-unused-vars
+  return rest;
+}
+
 /** Undo of an added record: out goes exactly that record; the project's stamp goes back only if nobody touched it since. */
 function revertRecord(listKey, idKey) {
   return (st, token) => {
@@ -428,11 +805,7 @@ function revertRecord(listKey, idKey) {
     const list = arr(project?.[listKey]);
     if (!list.some((e) => e?.id === token[idKey])) return fail(st, 'not_found');
     const next = { ...project, [listKey]: list.filter((e) => e?.id !== token[idKey]) };
-    if (project.updatedAt === token.appliedUpdatedAt) {
-      if (token.hadStamp) next.updatedAt = token.prevUpdatedAt;
-      else delete next.updatedAt;
-    }
-    return done(replaceProject(st.projects, project.id, next), st.reminders, null, '');
+    return done(replaceProject(st.projects, project.id, settleStamp(project, next, token)), st.reminders, null, '');
   };
 }
 
@@ -443,6 +816,16 @@ const REVERTERS = {
     if (!st.reminders.some((r) => r?.id === token.reminderId)) return fail(st, 'not_found');
     return done(st.projects, st.reminders.filter((r) => r?.id !== token.reminderId), null, '');
   },
+  rename_project: revertField,
+  update_project_field: revertField,
+  remove_expense: revertRemoval('expenses'),
+  remove_log: revertRemoval('logbook'),
+  complete_reminder: (st, token) => {
+    const back = token.reminder;
+    const index = isObj(back) ? st.reminders.findIndex((r) => isObj(r) && r.id === back.id) : -1;
+    if (index < 0) return fail(st, 'not_found');
+    return done(st.projects, st.reminders.map((r, i) => (i === index ? jsonCopy(back) : r)), null, '');
+  },
   remove_reminder: (st, token) => {
     const back = token.reminder;
     if (!isObj(back) || st.reminders.some((r) => r?.id === back.id)) return fail(st, 'not_found');
@@ -451,11 +834,82 @@ const REVERTERS = {
   },
 };
 
-/** Puts the state back the way it was before `applyCopilotAction` ({ ok, projects, reminders, undoToken: null, summary }). */
+/** Puts the state back the way it was before `applyCopilotAction` ({ ok, projects, reminders, undoToken: null, summary }). reason when it cannot: invalid_token | not_found | changed | limit. */
 export function revertCopilotAction(state, undoToken, options) {
   const st = { projects: arr(state?.projects), reminders: arr(state?.reminders) };
   const known = isObj(undoToken) && undoToken.v === TOKEN_V && typeof undoToken.kind === 'string' && Object.prototype.hasOwnProperty.call(REVERTERS, undoToken.kind);
   if (!known) return fail(st, 'invalid_token');
   const out = REVERTERS[undoToken.kind](st, undoToken);
   return out.ok ? { ...out, summary: sayOf(isObj(options) ? options.lang : '').undone } : out;
+}
+
+// ---- 7. the one readable line of a proposal (what the confirmation card says) ---------------------------------------------------------------------------
+const LINES = {
+  es: {
+    rename: (a, b) => `Renombrar «${a}» a «${b}»`,
+    renameTo: (b) => `Renombrar la obra a «${b}»`,
+    field: (f, n, v) => `Cambiar ${f} de ${n} a «${v}»`,
+    fieldTo: (f, v) => `Cambiar ${f} a «${v}»`,
+    expense: (n, a, d) => `Quitar el gasto de ${a}: ${d} (${n})`,
+    expenseAny: 'Quitar un gasto',
+    log: (n, t) => `Quitar la nota de ${n}: «${t}»`,
+    logAny: 'Quitar una nota',
+    complete: (t) => `Marcar como hecho: ${t}`,
+    completeAny: 'Marcar un recordatorio como hecho',
+  },
+  it: {
+    rename: (a, b) => `Rinomina «${a}» in «${b}»`,
+    renameTo: (b) => `Rinomina il cantiere in «${b}»`,
+    field: (f, n, v) => `Cambia ${f} di ${n} in «${v}»`,
+    fieldTo: (f, v) => `Cambia ${f} in «${v}»`,
+    expense: (n, a, d) => `Rimuovi la spesa di ${a}: ${d} (${n})`,
+    expenseAny: 'Rimuovi una spesa',
+    log: (n, t) => `Rimuovi la nota di ${n}: «${t}»`,
+    logAny: 'Rimuovi una nota',
+    complete: (t) => `Segna come fatto: ${t}`,
+    completeAny: 'Segna un promemoria come fatto',
+  },
+  en: {
+    rename: (a, b) => `Rename “${a}” to “${b}”`,
+    renameTo: (b) => `Rename the project to “${b}”`,
+    field: (f, n, v) => `Change the ${f} of ${n} to “${v}”`,
+    fieldTo: (f, v) => `Change the ${f} to “${v}”`,
+    expense: (n, a, d) => `Remove the expense of ${a}: ${d} (${n})`,
+    expenseAny: 'Remove an expense',
+    log: (n, t) => `Remove the note of ${n}: “${t}”`,
+    logAny: 'Remove a note',
+    complete: (t) => `Mark as done: ${t}`,
+    completeAny: 'Mark a reminder as done',
+  },
+};
+
+/**
+ * One line that says what the action WILL do, naming the real record it resolved to (the expense, the note, the reminder), in the language asked (es / it / en).
+ * Only for the 5 edit types: '' for any other action or an invalid one. An action that cannot be resolved still gets a safe, generic line. Never throws, never applies anything.
+ */
+export function describeAction(state, action, options) {
+  try {
+    const valid = validateAction(action);
+    if (!valid || !EDIT_ACTION_TYPES.includes(valid.type)) return '';
+    const o = isObj(options) ? options : {};
+    const L = LINES[o.lang] || LINES.es;
+    const word = FIELD_WORD[LINES[o.lang] ? o.lang : 'es'];
+    const st = { projects: arr(state?.projects), reminders: arr(state?.reminders) };
+    if (valid.type === 'complete_reminder') {
+      const r = st.reminders.find((x) => isObj(x) && x.id === valid.reminderId && x.done !== true);
+      return r ? L.complete(clean(r.text, 200)) : L.completeAny;
+    }
+    const hit = projectFor(valid, st, o);
+    const name = hit.project ? nameOfProject(hit.project) : '';
+    if (valid.type === 'rename_project') return name ? L.rename(name, valid.name) : L.renameTo(valid.name);
+    if (valid.type === 'update_project_field') return name ? L.field(word[valid.field], name, valid.value) : L.fieldTo(word[valid.field], valid.value);
+    if (!hit.project) return valid.type === 'remove_expense' ? L.expenseAny : L.logAny;
+    const expense = valid.type === 'remove_expense';
+    const rule = expense ? REMOVAL.expense : REMOVAL.log;
+    const pick = pickRecord(arr(hit.project[rule.listKey]), { id: valid[rule.idKey], last: valid.last === true, match: valid.match, amount: valid.amount }, rule.textOf);
+    if (!pick.record) return expense ? L.expenseAny : L.logAny;
+    return expense ? L.expense(name, money(Number(pick.record.amount), o.lang), clean(pick.record.description, 120)) : L.log(name, short(pick.record.text));
+  } catch {
+    return '';
+  }
 }
