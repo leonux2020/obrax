@@ -1007,3 +1007,86 @@ export function describeAction(state, action, options) {
     return '';
   }
 }
+
+// ---- 7. hands-free: the spoken proposal and the spoken yes / no ------------------------------------------------------------------------------
+// Pure, so the chat only plays them. The voice never confirms blind: it says WHAT, HOW MUCH and WHERE, and a "yes" / "no" that comes mixed with digits decides nothing.
+const YES_WORDS = new Set(['confirmo', 'confirma', 'confirmar', 'confermo', 'conferma', 'confirm', 'si', 'dale', 'ok', 'okay', 'yes', 'deacuerdo', 'vale', 'perfecto']);
+const NO_WORDS = new Set(['no', 'cancela', 'cancelar', 'annulla', 'cancel']);
+// natural ways to drop a card, said as a whole short phrase (accent-free, lower case)
+const NO_PHRASES = new Set(['no gracias', 'mejor no', 'dejalo', 'dejalo asi', 'olvidalo', 'lascia perdere', 'meglio di no', 'no grazie', 'never mind', 'forget it']);
+
+/**
+ * 'yes' | 'no' | null for what the user said while a card waits ("Sí.", "de acuerdo", "Cancelar!", "no gracias", "déjalo", "lascia perdere", "never mind").
+ * A phrase with ANY digit ("12000 sí", "sí 5000", "no 5000") is null: an amount next to the answer may be a correction, never a blind yes or no. Mixed or longer phrases are null too.
+ */
+export function voiceVerdict(text) {
+  const raw = typeof text === 'string' ? text : '';
+  if (/\d/.test(raw)) return null;
+  const words = raw
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/de acuerdo/g, 'deacuerdo')
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length || words.length > 3) return null;
+  if (words.every((w) => YES_WORDS.has(w))) return 'yes';
+  return words.every((w) => NO_WORDS.has(w)) || NO_PHRASES.has(words.join(' ')) ? 'no' : null;
+}
+
+const SPOKEN = {
+  es: {
+    head: (p) => (p ? `Propuesta en ${p}: ` : 'Propuesta: '),
+    ask: '¿Confirmas?',
+    expense: (a, d) => `registrar gasto de ${a} en ${d}`,
+    log: (t) => `anotar en la bitácora: ${t}`,
+    reminder: (t, due) => `crear recordatorio: ${t}${due ? ` (${due})` : ''}`,
+    removeReminder: (t) => `quitar el recordatorio${t ? `: ${t}` : ''}`,
+  },
+  it: {
+    head: (p) => (p ? `Proposta in ${p}: ` : 'Proposta: '),
+    ask: 'Confermi?',
+    expense: (a, d) => `registrare una spesa di ${a} per ${d}`,
+    log: (t) => `annotare nel diario: ${t}`,
+    reminder: (t, due) => `creare un promemoria: ${t}${due ? ` (${due})` : ''}`,
+    removeReminder: (t) => `eliminare il promemoria${t ? `: ${t}` : ''}`,
+  },
+  en: {
+    head: (p) => (p ? `Proposal in ${p}: ` : 'Proposal: '),
+    ask: 'Confirm?',
+    expense: (a, d) => `log an expense of ${a} for ${d}`,
+    log: (t) => `add a logbook note: ${t}`,
+    reminder: (t, due) => `create a reminder: ${t}${due ? ` (${due})` : ''}`,
+    removeReminder: (t) => `remove the reminder${t ? `: ${t}` : ''}`,
+  },
+};
+const lowerFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : s);
+
+/**
+ * The ONE short sentence the voice reads for a proposal, in the language of the card: which action, which amount (if any) and which job, then the question.
+ * "Propuesta en Quincho: registrar gasto de $12.000 en cemento. ¿Confirmas?". `preview` is the card's data ({ project, amount, summary, reminder }). '' when there is nothing to say.
+ */
+export function spokenProposal(proposal) {
+  try {
+    const { action, preview, lang } = isObj(proposal) ? proposal : {};
+    const valid = isObj(action) ? validateAction(action) : null;
+    if (!valid) return '';
+    const L = SPOKEN[lang] || SPOKEN.es;
+    const pv = isObj(preview) ? preview : {};
+    const project = clean(pv.project, 60);
+    let what = '';
+    let head = project;
+    if (EDIT_ACTION_TYPES.includes(valid.type)) {
+      what = lowerFirst(clean(pv.summary, 200).replace(/[«»“”"]/g, ''));
+      if (!what) what = [valid.name, valid.value].filter(Boolean).map(String).join(' ');
+      if (project && what.toLowerCase().includes(project.toLowerCase())) head = ''; // the line already names the job
+    } else if (valid.type === 'add_expense') what = L.expense(String(pv.amount ?? '').trim().slice(0, 40) || String(valid.amount), valid.description);
+    else if (valid.type === 'add_log') what = L.log(valid.text);
+    else if (valid.type === 'add_reminder') what = L.reminder(valid.text, valid.dueDate || '');
+    else if (valid.type === 'remove_reminder') what = L.removeReminder(clean(pv.reminder, 80));
+    return what ? `${L.head(head)}${what}. ${L.ask}` : '';
+  } catch {
+    return '';
+  }
+}

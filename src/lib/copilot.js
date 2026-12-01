@@ -172,7 +172,7 @@ const HEALTH_BEST = /\b(mejor salud|mejor estado de salud|salud mejor|mas saluda
 const HEALTH_WORST = /\b(peor salud|peor estado|salud peor|menos saludable|mas urgentes?|mas criticas?|mas critico|peggiore salute|salute peggiore|meno sano|piu urgente|piu critic[oa]|worst health|least healthy|unhealthiest|most urgent|most critical)\b/;
 
 const LANG_WORDS = {
-  es: 'cuanto cuanta cuantos cual cuales que el los las mi mis es gasto gastos gastado obra queda mayor llevo hay proyecto presupuesto salud estado para por con una un y en mas mejor peor saludable'.split(' '),
+  es: 'cuanto cuanta cuantos cual cuales que el los las mi mis es gasto gastos gastado obra queda mayor llevo hay proyecto presupuesto salud estado para por con una un y en mas mejor peor saludable disponible chica anticipo anticipos cobrar cobrado cobrados reserva caja'.split(' '), // + short finance words that are only Spanish (an Italian UI still answers them in Spanish)
   it: 'quanto quanta quanti qual quale il lo gli dei delle mio mia ho speso spesa spese cantiere finora piu maggiore salute come sta di che migliore peggiore progetto'.split(' '),
   en: 'how much many what is the my have has i spent spend expense expenses biggest largest project health so far of to and which worst best healthiest most urgent'.split(' '),
 };

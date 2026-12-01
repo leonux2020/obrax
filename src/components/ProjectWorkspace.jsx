@@ -17,7 +17,7 @@ import { useProjectBook, usePriceFeed } from '../lib/usePrices.js';
 import { pushToast } from '../lib/notify.js';
 import { buildDossierDocuments, runExport } from '../lib/exportActions.js';
 import { warmPdfEngine } from '../lib/reportPdf.js';
-import { headerModel, initialWorkspaceState, partidaGroups, quoteLock, unlockQuote, withPriceOverride, workspaceReducer } from '../lib/workspaceModel.js';
+import { headerModel, initialWorkspaceState, padTaxPct, partidaGroups, quoteLock, unlockQuote, withPriceOverride, workspaceReducer } from '../lib/workspaceModel.js';
 import BottomSheet from './BottomSheet.jsx';
 import { countPhotos } from '../lib/photos.js';
 import Logbook from './Logbook.jsx';
@@ -305,6 +305,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
           kind="materials"
           itemId={padId}
           projectLocation={location}
+          taxPct={padTaxPct(project)}
           initialSupplier={savedMeta(result.book, regionCode, 'materials', padId)?.supplierName ?? ''}
           title={t('ws.pad.title', { name: t(`mat.${padId}`) })}
           unit={padItem ? t('ws.pad.per', { unit: i18n.unit(padItem.saleUnit) }) : ''}

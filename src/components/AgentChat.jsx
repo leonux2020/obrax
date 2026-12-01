@@ -2,7 +2,7 @@ import { Fragment, createContext, useContext, useEffect, useRef, useState } from
 import { useI18n } from '../lib/i18n.jsx';
 import { COPILOT_LIMITS, COPILOT_TONES, cleanReply, copilotErrorKey, createEchoCopilot, detectQuestionLang, hideActionTag, normalizeReply } from '../lib/copilot.js';
 import { sanitizeTelHref } from '../lib/copilotContacts.js';
-import { EDIT_ACTION_TYPES } from '../lib/copilotActions.js';
+import { EDIT_ACTION_TYPES, spokenProposal, voiceVerdict } from '../lib/copilotActions.js';
 import { ACCENTS, loadVoicePrefs, saveVoicePrefs, speakCopilotText, speechRecognitionLocale, stopCopilotSpeech } from '../lib/copilotVoice.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { PhotoError, compressImage } from '../lib/photos.js';
@@ -84,24 +84,6 @@ const ACCENT_NAME = { 'es-ES': 'Español (España)', 'es-CL': 'Español (Chile)'
 /** The executors of a proposal ({ onApplyAction, onRevertAction }) given by the app to EVERY chat it draws (the desktop column included); props win over it. */
 export const CopilotActionsContext = createContext(null);
 const STATUS_KEY = { applied: 'done', cancelled: 'cancelled', undone: 'undone', failed: 'failed' };
-
-// Hands-free: a clear "yes" / "no" (es / it / en) said while the last answer holds a pending card is the tap of Confirmar / Cancelar. Only a whole, short phrase of these words counts.
-const YES_WORDS = new Set(['confirmo', 'confirma', 'confirmar', 'confermo', 'conferma', 'confirm', 'si', 'dale', 'ok', 'okay', 'yes', 'deacuerdo', 'vale', 'perfecto']);
-const NO_WORDS = new Set(['no', 'cancela', 'cancelar', 'annulla', 'cancel']);
-/** 'yes' | 'no' | null for what the user said ("Sí.", "de acuerdo", "Cancelar!"). Mixed or longer phrases are null (an ordinary question). */
-function voiceVerdict(text) {
-  const words = String(text ?? '')
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/de acuerdo/g, 'deacuerdo')
-    .replace(/[^a-z\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!words.length || words.length > 3) return null;
-  if (words.every((w) => YES_WORDS.has(w))) return 'yes';
-  return words.every((w) => NO_WORDS.has(w)) ? 'no' : null;
-}
 
 export default function AgentChat({ reply = ECHO, className = '', scope = null, onClose = null, compress = compressImage, onApplyAction: applyProp = null, onRevertAction: revertProp = null }) {
   const given = useContext(CopilotActionsContext);
@@ -256,7 +238,7 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     if ((!text && !photo) || thinking || photoBusy || mic.listening) return; // empty / blank: nothing to send; one question at a time; the microphone is stopped first (its words land in the field)
     const image = photo?.dataUrl;
     stopCopilotSpeech(); // a new question: the previous answer stops being read
-    // hands-free: "confirmo" / "cancela" with a card still waiting in the LAST answer = the tap of its button, here and now (0 network, 0 agent); Deshacer stays on the card
+    // hands-free: "confirmo" / "cancela" / "déjalo" (a clear yes / no, see voiceVerdict) with a card still waiting in the LAST answer = the tap of its button, here and now (0 network, 0 agent); Deshacer stays on the card
     const lastAnswer = [...messages].reverse().find((m) => m.role === 'agent');
     const verdict = !image && lastAnswer?.proposal?.state === 'pending' ? voiceVerdict(text) : null;
     if (verdict) {
@@ -303,7 +285,9 @@ export default function AgentChat({ reply = ECHO, className = '', scope = null, 
     else setMessages((list) => [...list, { id: (seq.current += 1), role: 'agent', ...final }].slice(-COPILOT_LIMITS.historyMessages));
     setThinking(false);
     // hands-free: the COMPLETE answer (a local one at once, a streamed one when it ends) is read in the language the question was asked in
-    if (answer && prefsRef.current.voiceEnabled) speakCopilotText(answer, { lang: detectQuestionLang(text, lang), accent: prefsRef.current.accent });
+    // a proposal is read as WHAT / HOW MUCH / WHERE ("Propuesta en Quincho: registrar gasto de $12.000 en cemento. ¿Confirmas?"), never as a blind "Propuesta lista"
+    const spoken = (proposal && spokenProposal(proposal)) || answer;
+    if (spoken && prefsRef.current.voiceEnabled) speakCopilotText(spoken, { lang: detectQuestionLang(text, lang), accent: prefsRef.current.accent });
   };
 
   sendRef.current = send;

@@ -5,7 +5,7 @@ import { reverseCity } from '../lib/reverseGeocode.js';
 import { searchPlaces } from '../lib/forwardGeocode.js';
 import { SEARCH_DEBOUNCE_MS, useCitySearch } from '../lib/useCitySearch.js';
 import { REGIONS } from '../lib/regions.js';
-import { marketChangeImpact, quoteLock } from '../lib/workspaceModel.js';
+import { marketChangeImpact, marketChangeNeedsConfirm, quoteLock } from '../lib/workspaceModel.js';
 import { hasPhaseDates } from '../lib/phases.js';
 import { normalizeLocation } from '../lib/ledger.js';
 import { BUDGET_MODELS, WORK_TYPES, cleanCityOrRegion, cleanWorkType, isClosed, modeForBudget, parseDay, toDayString } from '../lib/projects.js';
@@ -99,6 +99,9 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
   const marketChanged = editing && Boolean(form.regionCode) && form.regionCode !== project.draft.regionCode;
   // the note about the currency exists ONLY when the change really touches something: a new job or an empty project has nothing to lose
   const marketNote = marketChanged && marketChangeImpact(project).affected;
+  // a change of CURRENCY on a job that holds money is never silent: the amounts are NOT converted, so it waits for "Confirmar cambio" (asked per country, Guardar stays closed meanwhile)
+  const [marketAck, setMarketAck] = useState(null);
+  const marketAsk = editing && !marketLocked && marketChangeNeedsConfirm(project, form.regionCode) && marketAck !== form.regionCode;
   const start = parseDay(form.startDate);
   const end = parseDay(form.endDate);
   const badRange = Boolean(start && end && end < start);
@@ -170,7 +173,7 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
 
   const submit = (e) => {
     e.preventDefault();
-    if (badRange || blocked) return;
+    if (badRange || blocked || marketAsk) return;
     onSave({
       name: form.name,
       client: form.client,
@@ -307,6 +310,29 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
           </Outline>
           <span>{t('ws.market.warn')}</span>
         </p>
+      )}
+      {marketAsk && (
+        <div role="alert" data-testid="project-market-confirm" className="mt-4 space-y-3">
+          <p className="text-sm font-light text-red-400/90">{t('ws.market.confirm', { from: REGIONS[project.draft.regionCode]?.currency ?? '', to: REGIONS[form.regionCode]?.currency ?? '' })}</p>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setMarketAck(form.regionCode)}
+              data-testid="project-market-confirm-yes"
+              className="min-h-[44px] rounded-full bg-white/5 px-4 text-sm font-normal text-red-400/90 transition active:scale-95 active:opacity-70"
+            >
+              {t('ws.market.confirmYes')}
+            </button>
+            <button
+              type="button"
+              onClick={() => set('regionCode')(project.draft.regionCode)}
+              data-testid="project-market-confirm-no"
+              className="min-h-[44px] rounded-full bg-white/5 px-4 text-sm font-normal text-neutral-300 transition active:scale-95 active:opacity-70"
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

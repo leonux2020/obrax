@@ -97,6 +97,9 @@ describe('ProjectSheet: the market of an existing project can be corrected (flag
     expect(qs('project-market-hint').textContent).toContain('EUR');
     expect(qs('project-market-warn')).not.toBeNull();
     await click(qs('project-save'));
+    expect(saved).toHaveLength(0); // 17C: CLP -> EUR with money booked waits for the explicit "Confirmar cambio" (nothing is converted)
+    await click(qs('project-market-confirm-yes'));
+    await click(qs('project-save'));
     expect(saved[0].regionCode).toBe('IT');
   });
 

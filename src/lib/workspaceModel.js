@@ -5,7 +5,7 @@ import { LEVEL_COLOR } from '../components/levelStyle.js';
 import { MAX_PRICE } from './pricing.js';
 import { dayDiff, isClosed, parseDay, projectLevel } from './projects.js';
 import { parseISODay, spanDays } from './schedule.js';
-import { CREW_LIMIT, LEDGER_LIMITS, PHASE_LIMIT, newEntryId, normalizeAdvances, normalizeCrew, normalizeDiscounts, normalizePhases } from './ledger.js';
+import { CREW_LIMIT, LEDGER_LIMITS, PHASE_LIMIT, newEntryId, normalizeAdvances, normalizeCrew, normalizeDiscounts, normalizePhases, projectTaxRate } from './ledger.js';
 import { sortPhases, syncDates } from './phases.js';
 import { DEFAULT_MACHINERY, MACHINE_IDS } from './machinery.js';
 import { savedMeta } from './priceBook.js';
@@ -104,6 +104,22 @@ export function marketChangeImpact(project) {
   const booked = [project?.payments, project?.expenses, project?.advances].some((l) => Array.isArray(l) && l.length > 0);
   return { prices, tax, booked, affected: prices || tax || booked };
 }
+
+/**
+ * Does the job already hold money (so a change of currency would leave stale figures)? Booked payments / expenses / advances, prices or a tax typed by hand
+ * (marketChangeImpact), or a budget total > 0 when the caller has it (`budget`: the quote total; the quote itself is re-priced in the new market, never stale).
+ */
+export const projectHasMonetaryData = (project, { budget = 0 } = {}) => marketChangeImpact(project).affected || (Number.isFinite(budget) && budget > 0);
+
+/** True when moving the job to market `code` changes its CURRENCY while it holds money: the amounts are NOT converted, so the change must be confirmed first. */
+export function marketChangeNeedsConfirm(project, code, options) {
+  const to = getRegion(code);
+  const from = getRegion(project?.draft?.regionCode);
+  return Boolean(to && project && code !== project.draft?.regionCode && to.currency !== from?.currency && projectHasMonetaryData(project, options));
+}
+
+/** The tax rate of the job as a clean percentage for the price pad (19, 22, 10; 0 = exempt): the SAME rate the ledger and the quote use, never the market's by default. */
+export const padTaxPct = (project) => Math.round(projectTaxRate(project) * 10000) / 100;
 
 /**
  * The small line under a price: WHO says so. The supplier the user named ("Ferretería Don Pepe · 3 km"), the AI estimate
