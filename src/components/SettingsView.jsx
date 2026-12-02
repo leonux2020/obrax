@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import BackupBadge from './BackupBadge.jsx';
 import { useI18n } from '../lib/i18n.jsx';
 import { googleConfigured } from '../lib/auth.js';
 import { BACKUP_FOLDER } from '../lib/drive.js';
 import { useBackLayer } from '../lib/backStack.js';
-import { CloudUploadIcon, GlobeIcon, Outline, ReceiptIcon, SmartphoneIcon, UserIcon, UsersIcon } from './workspace/icons.jsx';
+import { BUILD_LABEL, buildDiagnosticReport, clearDiagnostics } from '../lib/blackBox.js';
+import { CloudUploadIcon, FileCogIcon, GlobeIcon, Outline, ReceiptIcon, SmartphoneIcon, UserIcon, UsersIcon } from './workspace/icons.jsx';
 import { Button, Switch } from './ui.jsx';
 import GoogleButton from './GoogleButton.jsx';
 import { LocaleRows } from './SettingsRows.jsx';
@@ -36,6 +37,57 @@ function Accordion({ testId, titleId, icon: Icon, title, open, onToggle, childre
       </summary>
       <div className={`border-t border-white/10 ${bodyClassName}`}>{children}</div>
     </details>
+  );
+}
+
+/**
+ * "Diagnóstico técnico": the local black box shown BEFORE anything is shared. The preview is the exact text of the report; copying is a voluntary tap,
+ * nothing is sent by the app. Only built while the accordion is open.
+ */
+function DiagnosticBody({ open }) {
+  const { t, lang, region } = useI18n();
+  const [rev, setRev] = useState(0); // bumps after "Limpiar registro" so the preview is read again
+  const [copied, setCopied] = useState(''); // '' | 'ok' | 'fail' (a brief confirmation on the button itself)
+  const report = useMemo(() => (open ? buildDiagnosticReport({ appVersion: BUILD_LABEL, lang, region: region?.code }) : ''), [open, rev, lang, region?.code]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!copied) return undefined;
+    const id = setTimeout(() => setCopied(''), 2000);
+    return () => clearTimeout(id);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopied('ok');
+    } catch {
+      setCopied('fail');
+    }
+  };
+  const btn = 'min-h-[44px] w-full rounded-full bg-white/5 px-4 text-sm font-light active:scale-95 active:opacity-70';
+  return (
+    <div className="space-y-4 pt-2">
+      <p data-testid="diag-note" className="text-xs font-light text-neutral-400">
+        {t('diag.note')}
+      </p>
+      <pre data-testid="diag-preview" className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-white/5 p-3 text-xs font-light text-neutral-300">
+        {report}
+      </pre>
+      <div className="space-y-2">
+        <button type="button" data-testid="diag-copy" onClick={copy} aria-live="polite" className={`${btn} text-brand/90`}>
+          {copied === 'ok' ? t('diag.copied') : copied === 'fail' ? t('diag.copyFail') : t('diag.copy')}
+        </button>
+        <button
+          type="button"
+          data-testid="diag-clear"
+          onClick={() => {
+            clearDiagnostics();
+            setRev((n) => n + 1);
+          }}
+          className={`${btn} text-neutral-400`}
+        >
+          {t('diag.clear')}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -72,7 +124,7 @@ export default function SettingsView({
   const [phase, setPhase] = useState('idle'); // idle | confirming | syncing | failed (sign-out)
   const [working, setWorking] = useState(''); // '' | 'connect'
   const [note, setNote] = useState('');
-  const [openAcc, setOpenAcc] = useState({ profile: false, ops: false, locale: false }); // everything starts closed: a nearly empty screen
+  const [openAcc, setOpenAcc] = useState({ profile: false, ops: false, locale: false, diag: false }); // everything starts closed: a nearly empty screen
   const toggleAcc = (key) => (isOpen) => setOpenAcc((o) => ({ ...o, [key]: isOpen }));
   const [editingAccount, setEditingAccount] = useState(false); // the account row is read-only until its pencil is tapped
   const [squadra, setSquadra] = useState(false); // the global directory of workers (full-screen sheet over Ajustes)
@@ -172,7 +224,7 @@ export default function SettingsView({
   );
 
   // One back-stack layer per open accordion: the device's Back folds the last opened first
-  const layers = ['profile', 'ops', 'locale'].filter((k) => openAcc[k]).map((k) => <OpenLayer key={k} onClose={() => toggleAcc(k)(false)} />);
+  const layers = ['profile', 'ops', 'locale', 'diag'].filter((k) => openAcc[k]).map((k) => <OpenLayer key={k} onClose={() => toggleAcc(k)(false)} />);
 
   return (
     <>
@@ -313,6 +365,21 @@ export default function SettingsView({
             </h2>
           </div>
           <GeminiKeyField testId="settings-gemini-key" />
+        </div>
+
+        {/* ---- Diagnóstico técnico (voluntario, sin datos personales): a quiet row inside Operaciones, closed until tapped ---- */}
+        <div className="pb-4" data-testid="settings-diag">
+          <button
+            type="button"
+            data-testid="settings-diag-summary"
+            aria-expanded={openAcc.diag}
+            onClick={() => toggleAcc('diag')(!openAcc.diag)}
+            className="flex min-h-[44px] w-full items-center gap-3 text-left active:opacity-70"
+          >
+            <FileCogIcon size={22} className="text-neutral-400" />
+            <span className="min-w-0 flex-1 truncate text-base font-light text-neutral-300">{t('settings.diag')}</span>
+          </button>
+          {openAcc.diag && <DiagnosticBody open />}
         </div>
         </Accordion>
 
