@@ -185,7 +185,7 @@ describe('2. Squadra closes -> back to the same job (App)', () => {
     const app2 = read('src/App.jsx');
     expect(app2).toMatch(/\[returnToProjectId, setReturnToProjectId\] = useState\(null\)/);
     expect(app2).toMatch(/onOpenSquadra=\{/);
-    expect(app2).toContain('const showNav = projects === null || (!active && !draftProject);');
+    expect(app2).toContain('const showNav = projects === null || !active;');
     expect(app2).not.toMatch(/SquadraSheet/);
     const settings = read('src/components/SettingsView.jsx');
     expect(settings).toMatch(/onSquadraClosed/);
@@ -215,19 +215,15 @@ describe('3. "Cerrar obra" at the foot + the cash after the tax reserve', () => 
     expect(spy.project.closedAt).toBeGreaterThanOrEqual(before);
   });
 
-  it('a draft (simulation) and a job that is already closed offer no "Cerrar obra"', async () => {
+  it('a job that is already closed offers no "Cerrar obra"', async () => {
     await mount(base({ closedAt: Date.now() - 1000 }));
-    expect(q('ws-close-project')).toBeNull();
-    act(() => root.unmount());
-    root = createRoot(host);
-    await mount(base(), { sandbox: { onSave: () => {}, onDiscard: () => {}, onKeep: () => {}, leaveAsk: false } });
     expect(q('ws-close-project')).toBeNull();
   });
 
   it('one close, no second copy of the logic: the workspace never uses window.confirm and the closure keeps an existing closedAt', () => {
     const src = read('src/components/ProjectWorkspace.jsx');
     expect(src).not.toMatch(/window\.confirm|\bconfirm\(/);
-    expect(src).toMatch(/closedAt: p\.closedAt \|\| Date\.now\(\)/);
+    expect(src).toMatch(/setProjectClosed\(p, true\)/); // 19C: the closure keeps an existing closedAt inside the shared helper (see polishAndPrune19C)
   });
 
   const withMoney = () => {
@@ -366,10 +362,10 @@ describe('4c. The free client PDF carries a discreet CUBRAX footer; PRO is 100 %
     it(`${lang}: free -> the footer says "${DICT[lang]['pdf.madeWith'] ?? '…'}" ; PRO -> nothing`, async () => {
       const s = setup(lang, code);
       setSimulatedPro(false);
-      const credit = pdfSafe(s.model.footer).replace(/[()\\]/g, '\\$&'); // "Generado con CUBRAX": the free plan's credit in the left footer
+      const credit = pdfSafe(s.model.footer).replace(/[()\\]/g, '\\$&'); // "Generado con CUBRAX": the old left-footer credit, gone since 19C
       const free = pdfText(await renderClientPdf(s.model, { money: s.money }));
       expect(free).toContain(mark(lang));
-      expect(free).toContain(credit);
+      expect(free).not.toContain(credit); // 19C: ONE CUBRAX mark only (pdf.madeWith); the left footer no longer repeats the credit
       setSimulatedPro(true);
       const clean = pdfText(await renderClientPdf(s.model, { money: s.money }));
       expect(clean).not.toContain(mark(lang));

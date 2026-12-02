@@ -10,7 +10,7 @@ import { hasIndexedDb } from './lib/db.js';
 import { I18nProvider, makeI18n, useI18n } from './lib/i18n.jsx';
 import { getRegion, LANGS, REGIONS } from './lib/regions.js';
 import { wipeLocalData } from './lib/session.js';
-import { adoptCompany, cleanBudgetModel, cleanCityOrRegion, cleanWorkType, documentCompany, isClosed, modeForBudget, newExtension, newProject, projectTitle, toDayString } from './lib/projects.js';
+import { adoptCompany, cleanBudgetModel, cleanCityOrRegion, cleanWorkType, documentCompany, isClosed, newExtension, newProject, projectTitle, toDayString } from './lib/projects.js';
 import { normalizeLocation } from './lib/ledger.js';
 import { HealLocationContext, applyHealedLocation } from './lib/useGeoHealing.js';
 import { detectCurrentRegion, languageFor } from './lib/geo.js';
@@ -24,7 +24,6 @@ import {
   clearDraft,
   hasStoredDraft,
   newDraft,
-  newPartida,
   loadCompany,
   saveCompany,
   normalizeCompany,
@@ -51,7 +50,7 @@ import ProjectWorkspace from './components/ProjectWorkspace.jsx';
 import { useHistoryBack } from './lib/useHistoryBack.js';
 import ToastHost from './components/workspace/ToastHost.jsx';
 import { isStandalone } from './pwa/installPrompt.js';
-import { withMarket, quoteLock } from './lib/workspaceModel.js';
+import { withMarket, quoteLock, setProjectClosed } from './lib/workspaceModel.js';
 import { syncDates } from './lib/phases.js';
 import { askNotifyPermission, pushToast, systemNotify, updateToast } from './lib/notify.js';
 import { collectDossierImages, syncDossier } from './lib/driveExport.js';
@@ -559,117 +558,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     setPhotos(emptySlots());
   }, []);
 
-  // ---- DRAFT / SIMULATION: "Nuevo proyecto" opens the project screen itself, on a job that is NOT in the database yet ------------------------------
-  // It lives only in this state (never in `projects`, IndexedDB, the Drive backup or the merge) until "Guardar proyecto" hands it to `commit`; a draft that
-  // is closed or discarded leaves nothing behind. Existing projects never pass through here.
-  const [draftProject, setDraftProject] = useState(null);
-  const draftRef = useRef(null);
-  draftRef.current = draftProject;
-  const draftPhotos = useMemo(() => emptySlots(), []); // a draft has no photo dock: nothing to load or keep
-  const draftBase = useRef(''); // the draft as it was born: equal to it = nothing typed yet = nothing to ask when leaving
-  const [leaveAsk, setLeaveAsk] = useState(false);
-  const [draftEpoch, setDraftEpoch] = useState(0); // bumping it re-arms the history entry that the device's Back just consumed
-  const askAfterEpoch = useRef(false);
-  const startDraft = useCallback(() => {
-    // the market of the new job: where the device is NOW, then the stored country (it never writes back to the settings)
-    const regionCode = [detectCurrentRegion(), settings.region].find((c) => REGIONS[c]);
-    const created = newProject({ company, logo, mode: 'project', regionCode, startDate: toDayString(new Date()) });
-    const project = { ...created, draft: { ...created.draft, step: 1 } };
-    draftBase.current = JSON.stringify(project);
-    setSheet(null);
-    setLeaveAsk(false);
-    setTab('projects');
-    setDraftProject(project);
-    window.scrollTo({ top: 0 });
-  }, [company, logo, settings.region]);
-  const setDraftProjectFn = useCallback((update) => setDraftProject((p) => (p ? (typeof update === 'function' ? update(p) : update) : p)), []);
-  const setDraftQuote = useCallback(
-    (update) =>
-      setDraftProject((p) => {
-        if (!p) return p;
-        const draft = typeof update === 'function' ? update(p.draft) : update;
-        return draft === p.draft ? p : { ...p, draft };
-      }),
-    []
-  );
-  const discardDraft = useCallback(() => {
-    const d = draftRef.current;
-    setLeaveAsk(false);
-    setSheet(null);
-    setDraftProject(null);
-    if (!d) return;
-    photoStoreFor(d.id).clear().catch(() => {}); // whatever the simulation stored under its provisional id goes away with it
-    notePhotosFor(d.id).clear().catch(() => {});
-    receiptPhotosFor(d.id).clear().catch(() => {});
-    paymentPhotosFor(d.id).clear().catch(() => {});
-  }, []);
-  /** GUARDAR PROYECTO: the draft becomes a real project (same id, so everything it stored stays attached) and the normal screen takes over. */
-  const saveDraft = useCallback(
-    (name) => {
-      const d = draftRef.current;
-      if (!d) return;
-      const clean = sanitizeText(name || d.draft.project.name, 60).trim();
-      if (!clean) return;
-      const project = { ...d, updatedAt: Date.now(), draft: { ...d.draft, project: { ...d.draft.project, name: clean } } };
-      commit(project);
-      setLeaveAsk(false);
-      setSheet(null);
-      setDraftProject(null);
-      pushToast({ key: 'ws.draft.saved', tone: 'ok' });
-      openProject(project.id);
-    },
-    [commit, openProject]
-  );
-  // the pencil of a draft: the same fields as the edit sheet, applied to the draft (the budget model may still be changed while nothing is stored)
-  const applyDraftFields = (f) => {
-    setDraftProject((p) => {
-      if (!p) return p;
-      const model = cleanBudgetModel(f.budgetModel);
-      let draft = REGIONS[f.regionCode] && f.regionCode !== p.draft.regionCode ? withMarket(p.draft, f.regionCode) : p.draft;
-      const mode = model ? modeForBudget(model, draft.mode) : draft.mode;
-      // turnkey is ONE global line: it only takes over when that drops nothing the user already typed
-      if (mode !== draft.mode && (mode === 'project' || draft.partidas.length <= 1)) {
-        draft = { ...draft, mode, partidas: mode === 'quick' ? (draft.partidas.length ? draft.partidas.slice(0, 1) : [newPartida('slab')]) : draft.partidas, step: mode === 'project' ? 1 : 0 };
-      }
-      draft = { ...draft, project: withClientPhone({ ...draft.project, name: sanitizeText(f.name, 60).trim(), client: sanitizeText(f.client, 60).trim() }, f.clientPhone, draft.project.clientPhone) };
-      const { workType: _w, budgetModel: _b, ...rest } = p;
-      const workType = cleanWorkType(f.workType);
-      return syncDates({
-        ...rest,
-        ...(model ? { budgetModel: model } : {}),
-        ...(workType ? { workType } : {}),
-        startDate: f.startDate,
-        endDate: f.endDate,
-        location: normalizeLocation(f.location),
-        cityOrRegion: cleanCityOrRegion(f.cityOrRegion),
-        draft,
-      });
-    });
-    setSheet(null);
-  };
-
-  // The device's BACK button (Android / browser) does exactly what the "←" arrow does: back to the Dashboard. On a draft that already has data it asks first.
+  // The device's BACK button (Android / browser) does exactly what the "←" arrow does: back to the Dashboard.
   const leaveByBack = useCallback(() => {
     setPaywall(null);
-    if (draftRef.current && !activeRef.current) {
-      if (JSON.stringify(draftRef.current) === draftBase.current) {
-        discardDraft();
-      } else {
-        askAfterEpoch.current = true;
-        setDraftEpoch((e) => e + 1); // first the history entry comes back, THEN the sheet opens above it
-      }
-      return;
-    }
     setSheet(null);
     closeProject();
-  }, [closeProject, discardDraft]);
-  useHistoryBack(activeId || (draftProject ? `${draftProject.id}#${draftEpoch}` : null), leaveByBack);
-  useEffect(() => {
-    if (askAfterEpoch.current) {
-      askAfterEpoch.current = false;
-      setLeaveAsk(true);
-    }
-  }, [draftEpoch]);
+  }, [closeProject]);
+  useHistoryBack(activeId, leaveByBack);
   // Bottom navigation: Contabilidad and Ajustes are ONE history entry on top of Proyectos (switching between them replaces it), so the
   // device's Back goes ordered to the previous screen (Proyectos) instead of leaving the app; tapping "Proyectos" drops that entry.
   useHistoryBack(tab !== 'projects' ? tab : null, () => setTab('projects'), 'cubraxTab');
@@ -721,12 +616,21 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
     [setProjects]
   );
 
+  // Freemium gate, ONE place for the three ways to get a new job (the "+" button, "Crear proyecto", "Crear extensión"): past the free limit the PRO screen
+  // opens instead and the caller stops. Returns true when it blocked. Existing jobs are never touched.
+  const guardProjectLimit = useCallback(
+    (count) => {
+      if (!projectLimitReached(count, pro)) return false;
+      setSheet(null);
+      setPaywall('projects');
+      return true;
+    },
+    [pro]
+  );
+
   // "Crear extensión": a NEW phase of a finished job (same client, place and market, no items), linked by parentId.
   const createExtension = (parent) => {
-    if (projectLimitReached(projects?.length ?? 0, pro)) {
-      setPaywall('projects');
-      return;
-    }
+    if (guardProjectLimit(projects?.length ?? 0)) return;
     const label = makeI18n(settings.lang, parent.draft.regionCode).t('pm.extension.word');
     const created = newExtension(parent, projects ?? [], { label, company, logo });
     const project = { ...created, draft: { ...created.draft, step: 1 } };
@@ -744,14 +648,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const editProject = (project, fields) => {
     const { workType: _previousType, ...rest } = project; // the budget model is chosen once (it sets the mode, so it stays); the type of work may be corrected any time
     const workType = cleanWorkType(fields.workType);
-    commit(syncDates({
+    commit(syncDates(setProjectClosed({ // finished jobs live in the Historial tab: one helper closes and reopens
       ...rest,
       ...(workType ? { workType } : {}),
       startDate: fields.startDate,
       endDate: fields.endDate,
       location: normalizeLocation(fields.location),
       cityOrRegion: cleanCityOrRegion(fields.cityOrRegion),
-      closedAt: fields.closed ? project.closedAt || Date.now() : 0, // finished jobs live in the Historial tab
       updatedAt: Date.now(),
       draft: {
         // the market of the job (flag, currency, tax, prices) follows the country picked in its settings; the app language does not move
@@ -759,7 +662,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         frozen: fields.unfreeze ? null : project.draft.frozen,
         project: withClientPhone({ ...project.draft.project, name: sanitizeText(fields.name, 60).trim(), client: sanitizeText(fields.client, 60).trim() }, fields.clientPhone, project.draft.project.clientPhone), // an empty phone removes the key
       },
-    })); // the Cronograma, when it has dates, owns the project's two dates
+    }, Boolean(fields.closed)))); // the Cronograma, when it has dates, owns the project's two dates
     if (REGIONS[fields.regionCode] && fields.regionCode !== project.draft.regionCode && !quoteLock(project.draft)) pushToast({ key: 'ws.market.done', tone: 'ok' });
     setSheet(null);
   };
@@ -821,13 +724,9 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const changeLang = useCallback((lang) => LANGS.includes(lang) && setSettings((s) => ({ ...s, lang, langLocked: true })), []);
   // Freemium gate for new projects: past the free limit the PRO screen opens instead of the form.
   const requestNewProject = useCallback(() => {
-    if (projectLimitReached(projects?.length ?? 0, pro)) {
-      setSheet(null);
-      setPaywall('projects');
-      return;
-    }
+    if (guardProjectLimit(projects?.length ?? 0)) return;
     setSheet({ type: 'new' }); // the quick Geo-First sheet (name + place): NOTHING is stored until "Crear proyecto"
-  }, [projects, pro]);
+  }, [projects, guardProjectLimit]);
 
   // The last place used: the newest job that has a city or a point (its market comes with it). It feeds the one-tap chip of the new-job sheet.
   const lastPlace = useMemo(() => {
@@ -843,11 +742,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   // A hand-typed city (no point) is enough: the weather already reads the city and the silent healing saves the point later.
   const createProject = useCallback(
     (f) => {
-      if (projectLimitReached(projectsRef.current?.length ?? 0, pro)) {
-        setSheet(null);
-        setPaywall('projects');
-        return;
-      }
+      if (guardProjectLimit(projectsRef.current?.length ?? 0)) return;
       const name = sanitizeText(f.name, 60).trim();
       const location = normalizeLocation(f.location);
       const cityOrRegion = cleanCityOrRegion(f.cityOrRegion) || location?.label || '';
@@ -862,7 +757,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       setTab('projects');
       openProject(project.id);
     },
-    [commit, openProject, company, logo, pro, settings.region]
+    [commit, openProject, company, logo, guardProjectLimit, settings.region]
   );
 
   const openPaywall = useCallback((feature = 'promo') => {
@@ -1274,13 +1169,13 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   );
   const editing = sheet?.type === 'edit' ? projects?.find((p) => p.id === sheet.id) : null;
   const navActive = tab;
-  const scopeName = (active ?? draftProject)?.draft?.project?.name || null; // the job the Copilot is looking at (null = the whole portfolio)
+  const scopeName = active?.draft?.project?.name || null; // the job the Copilot is looking at (null = the whole portfolio)
   const shownTab = desktop && tab === 'copilot' ? 'projects' : tab; // the desktop has no Copiloto tab (it is its right column): a tab left open on a phone shows the projects
   // The Copilot of CUBRAX Studio: Gemini with the user's own key + the local data of what is on screen. The data is read at the moment of every question from this
   // ref (the projects the app holds = what it loaded from / saves to IndexedDB, plus the edits not yet written), so the agent never answers from a stale copy.
   const copilotScope = useRef(null);
   const [reminders, setReminders] = useState(loadReminders); // the Copilot's reminders (localStorage 'cubrax.reminders')
-  copilotScope.current = { projects, reminders, active, draft: draftProject, view: active ? (fromAccounting ? 'audit' : 'project') : draftProject ? 'draft' : shownTab === 'copilot' ? 'projects' : shownTab };
+  copilotScope.current = { projects, reminders, active, view: active ? (fromAccounting ? 'audit' : 'project') : shownTab === 'copilot' ? 'projects' : shownTab };
   // The engine (Gemini + the local brains) is built on the FIRST question, from chunks loaded then: nothing of it weighs on the start of the app.
   const copilotReply = useMemo(() => {
     let engine = null;
@@ -1355,7 +1250,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
           company={projectCompany(active, company)}
           photos={photos}
           setDraft={setDraft}
-          onReopen={() => commit({ ...active, closedAt: 0, updatedAt: Date.now() })}
+          onReopen={() => commit({ ...setProjectClosed(active, false), updatedAt: Date.now() })}
           onExtend={() => createExtension(active)}
           onSendSheet={submitProjectSheet}
         />
@@ -1384,22 +1279,6 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         }}
       />
     )
-  ) : draftProject ? (
-    // "Nuevo proyecto": the project screen itself, on a draft that is not stored anywhere yet (see startDraft)
-    <ProjectWorkspace
-      key={draftProject.id}
-      project={draftProject}
-      projects={projects}
-      setProject={setDraftProjectFn}
-      setDraft={setDraftQuote}
-      photos={draftPhotos}
-      setPhotos={() => {}}
-      company={projectCompany(draftProject, company)}
-      receipts={receipts}
-      enqueueReceipt={async () => null}
-      onEdit={() => setSheet({ type: 'editDraft' })}
-      sandbox={{ onSave: saveDraft, onDiscard: discardDraft, onKeep: () => setLeaveAsk(false), leaveAsk }}
-    />
   ) : tab === 'settings' ? (
     <Suspense fallback={<LazyFallback />}>
       <SettingsView
@@ -1448,7 +1327,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   ) : (
     <Dashboard projects={projects} receiptRows={receipts.rows} tab={dashTab} onTab={setDashTab} onNew={requestNewProject} onOpen={openProject} onPro={() => openPaywall('promo')} />
   );
-  const showNav = projects === null || (!active && !draftProject); // the bottom navigation belongs to the top-level screens only
+  const showNav = projects === null || !active; // the bottom navigation belongs to the top-level screens only
   const goTab = (id) => {
     closeProject();
     setTab(id);
@@ -1491,8 +1370,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
               projects={projects ?? []}
               openId={active?.id ?? null}
               tab={shownTab}
-              viewKey={active ? `p:${active.id}:${fromAccounting ? 'a' : 't'}` : draftProject ? `d:${draftProject.id}` : `tab:${shownTab}`}
-              locked={Boolean(draftProject) || sheet?.type === 'new'}
+              viewKey={active ? `p:${active.id}:${fromAccounting ? 'a' : 't'}` : `tab:${shownTab}`}
+              locked={sheet?.type === 'new'}
               onProjects={() => goTab('projects')}
               onAccounting={() => goTab('accounting')}
               onSettings={() => goTab('settings')}
@@ -1519,7 +1398,6 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
           </HealLocationContext.Provider>
 
           {sheet?.type === 'new' && <ProjectSheet requirePlace lastPlace={lastPlace} defaultRegion={settings.region} onSave={createProject} onClose={() => setSheet(null)} />}
-          {sheet?.type === 'editDraft' && draftProject && <ProjectSheet project={draftProject} draftMode onSave={applyDraftFields} onClose={() => setSheet(null)} />}
           {editing && (
             <ProjectSheet project={editing} onSave={(f) => editProject(editing, f)} onDelete={() => deleteProject(editing.id)} onClose={() => setSheet(null)} />
           )}

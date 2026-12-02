@@ -17,10 +17,17 @@ const NEUTRAL = 'border-white/10 active:border-white/40';
 const PRIMARY = 'border-brand active:border-brand-light';
 const HEADING = 'px-1 text-xs font-light text-neutral-400';
 
+// why a button is off: one legible line (never an extra-small whisper), announced politely
+const Reason = ({ id, text }) => (
+  <p role="status" data-testid={id} className="mt-2 px-1 text-sm font-light text-neutral-300">
+    {text}
+  </p>
+);
+
 /**
  * Export bottom sheet. `onExport(kind)` resolves to 'shared' | 'downloaded' | 'cancelled' or throws.
- * `hasLogs`: the project has Bitácora notes (without them the Bitácora PDF is disabled; optional, so older callers still work).
- * `canSheet`: the caller can deliver the Rendición Sheet (default true; `false` disables "Rendición en Google Sheets").
+ * `hasLogs`: the project has Bitácora notes (without them the Bitácora PDF is disabled, and a line says why; optional, so older callers still work).
+ * `canSheet`: the caller can deliver the Rendición Sheet (default true; `false` disables "Rendición en Google Sheets" and says why).
  */
 export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, syncing = false, hasLogs = false, canSheet = true }) {
   const { t } = useI18n();
@@ -52,9 +59,7 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
           <h3 className={HEADING}>{t('ws.export.groupShare')}</h3>
           {!canPdf && (
             // the two PDFs are off for a reason the user can fix: say it, so a disabled button never looks broken
-            <p role="status" data-testid="export-reason" className="mt-2 px-1 text-sm font-light text-neutral-300">
-              {t('ws.export.needMeasures')}
-            </p>
+            <Reason id="export-reason" text={t('ws.export.needMeasures')} />
           )}
           <ul className="mt-2 space-y-2">
             {SHARE.map(([kind, Icon, label, hint]) => (
@@ -73,6 +78,7 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
                     <span className="block text-xs text-neutral-400">{t(hint)}</span>
                   </span>
                 </button>
+                {kind === 'logbook' && !hasLogs && <Reason id="export-reason-logbook" text={t('ws.export.needLogs')} />}
               </li>
             ))}
           </ul>
@@ -112,6 +118,7 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
                       <span className="block text-xs text-neutral-400">{t('ws.export.xlsxHint')}</span>
                     </span>
                   </button>
+                  {!canSheet && <Reason id="export-reason-xlsx" text={t('ws.export.needSheet')} />}
                 </li>
               )}
             </ul>

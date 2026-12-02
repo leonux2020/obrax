@@ -66,6 +66,16 @@ export function physicalProgress(project) {
 export const quoteLock = (draft) => (draft?.signature ? 'signed' : draft?.frozen ? 'frozen' : null);
 
 /**
+ * The ONE way to close or reopen a job (the workspace's "Cerrar obra", the edit sheet's switch, the post-mortem's "Reabrir").
+ * Closing stamps `now` once (an existing stamp is kept: the finished date never moves); reopening sets 0. Same object when nothing changes. Pure.
+ */
+export const setProjectClosed = (project, closed, now = Date.now()) => {
+  const current = Number(project?.closedAt) > 0 ? project.closedAt : 0;
+  const closedAt = closed ? current || now : 0;
+  return closedAt === project?.closedAt ? project : { ...project, closedAt };
+};
+
+/**
  * Release the prices: drops the freeze AND the client's signature (a signature only vouches for the quote it was given
  * on). Everything else of the draft stays. The UI asks for confirmation before calling it.
  */

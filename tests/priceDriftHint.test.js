@@ -168,9 +168,9 @@ describe('wiring and tone (source)', () => {
     expect(list).toMatch(/buildPriceMemory\(projects, \{ currency/);
     expect(list).toMatch(/useIsDesktop\(\)/);
   });
-  it('ProjectWorkspace hands `projects` down and App.jsx feeds it to the three workspaces', () => {
+  it('ProjectWorkspace hands `projects` down and App.jsx feeds it to the live workspace (19C: the draft workspace is gone)', () => {
     expect(src('src/components/ProjectWorkspace.jsx')).toMatch(/<PartidaList[^>]*projects=\{projects\}/);
-    expect(src('src/App.jsx').match(/<ProjectWorkspace[\s\S]*?\/>/g).filter((b) => /projects=\{projects/.test(b)).length).toBeGreaterThanOrEqual(2);
+    expect(src('src/App.jsx').match(/<ProjectWorkspace[\s\S]*?\/>/g).filter((b) => /projects=\{projects/.test(b)).length).toBeGreaterThanOrEqual(1);
   });
   it('the hint is quiet (no border, no gray background, no focus ring) and light', () => {
     const block = list.slice(list.indexOf('price-drift-'), list.indexOf('price-drift-') + 600);

@@ -538,8 +538,7 @@ export async function renderClientPdf(model, { money, logo = null, appName = 'CU
   }
 
   w.brandMark(brandLine(model));
-  const credit = isPro() ? '' : model.footer; // "Generado con CUBRAX" is the free plan's credit: a PRO document prints only the contractor's own name
-  w.footers([credit, model.company.name].filter(Boolean).join(' - '), model.nonTaxNote);
+  w.footers(model.company.name || '', model.nonTaxNote); // the contractor's own name only: the free plan's ONE CUBRAX credit is the brandMark above
   return doc;
 }
 

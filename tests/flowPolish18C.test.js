@@ -186,15 +186,12 @@ describe('a new job with no partidas leads straight to the first one', () => {
     expect(spy.project.draft.partidas).toHaveLength(0); // no auto-add loop
     expect(q('ws-first-partida')).not.toBeNull();
   });
-  it('no call for a closed job, a locked quote, a draft (simulation) or a job that already has a partida', async () => {
+  it('no call for a closed job, a locked quote or a job that already has a partida', async () => {
     await mount(job({ closedAt: Date.now() }));
     expect(q('ws-first-partida')).toBeNull();
     await act(async () => root.render(h('div')));
     const p = job();
     await mount({ ...p, draft: freezeQuote(p.draft, { pricedAt: Date.now(), total: 0, now: Date.now() }) });
-    expect(q('ws-first-partida')).toBeNull();
-    await act(async () => root.render(h('div')));
-    await mount(job(), { sandbox: { onSave: () => {}, onDiscard: () => {}, onKeep: () => {}, leaveAsk: false } });
     expect(q('ws-first-partida')).toBeNull();
     await act(async () => root.render(h('div')));
     await mount(newProject({ regionCode: 'CL', name: 'Con partida', location: { ...SANTIAGO } }));
@@ -322,7 +319,7 @@ describe('App: from the job to Squadra, and no double Copiloto on screen', () =>
     expect(appQ('dock-copilot')).toBeNull();
   });
   it('the Dock and the BottomNav stay exactly as they were (never both on screen, so nothing to remove)', () => {
-    expect(read('src/App.jsx')).toMatch(/const showNav = projects === null \|\| \(!active && !draftProject\);/);
+    expect(read('src/App.jsx')).toMatch(/const showNav = projects === null \|\| !active;/);
     expect(read('src/components/workspace/Dock.jsx')).toContain("['copilot', 'studio.copilot']");
   });
 });

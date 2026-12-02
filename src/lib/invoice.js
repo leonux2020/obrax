@@ -1,14 +1,12 @@
 // AI invoice reading (PRO). Pure logic of the browser UI (there is no server: see gemini.js):
 //  - normalizeExtraction(): turns ANY untrusted JSON (a model answer) into a clean, bounded
 //    structure. Nothing the model prints can add a material that is not in the catalog or an absurd number.
-//  - planInvoicePrices(): maps the extracted lines to the materials of the CURRENT quote (price per SALE unit,
-//    without tax) and flags what looks wrong.
 //  - requestExtraction(): the only network call; it talks to Google directly with the user's own key (gemini.js, BYOK).
 // No Gemini key is shipped with the app: each user brings their own (geminiKey.js), kept only on their device.
 
 import { CATALOG } from './catalog.js';
 import { InvoiceError, callGemini } from './gemini.js';
-import { MAX_PRICE, roundMoney } from './pricing.js';
+import { MAX_PRICE } from './pricing.js';
 
 export const INVOICE_LIMITS = Object.freeze({
   maxItems: 60,
@@ -115,75 +113,6 @@ export function normalizeExtraction(raw) {
     date,
     items,
   };
-}
-
-/**
- * Map extracted lines onto the CURRENT quote.
- * @param extraction  result of normalizeExtraction
- * @param quoteItems  result.quote.items of the open quote (id, refPrice, saleSize ...)
- * @param region      the project's region (currency, digits)
- * @param taxRate     fraction (0.19) used to strip tax from prices printed WITH tax
- * @returns {{rows: Array, ignored: Array, currencyMismatch: boolean}}
- *  row = { id, description, quantity, unit, price, refPrice, ratio, suspicious, selectable, selected, lines }
- *  `price` is per SALE unit, net of tax, rounded to the currency's decimals; several lines of the same
- *  material are merged into one quantity-weighted average.
- */
-export function planInvoicePrices(extraction, { quoteItems = [], region, taxRate = 0 } = {}) {
-  const ex = normalizeExtraction(extraction);
-  const currencyMismatch = !!ex.currency && !!region && ex.currency !== region.currency;
-  const inQuote = new Map(quoteItems.map((q) => [q.id, q]));
-  const groups = new Map();
-  const ignored = [];
-  for (const it of ex.items) {
-    if (!it.materialId) {
-      ignored.push({ description: it.description, reason: 'nomatch' });
-      continue;
-    }
-    if (!inQuote.has(it.materialId)) {
-      ignored.push({ description: it.description, reason: 'notinquote', materialId: it.materialId });
-      continue;
-    }
-    const size = CATALOG[it.materialId].size;
-    let price = it.priceBasis === 'base_unit' ? it.unitPrice * size : it.unitPrice;
-    if (ex.taxIncluded && taxRate > 0) price /= 1 + taxRate;
-    const g = groups.get(it.materialId) ?? { sum: 0, weight: 0, lines: [], description: it.description, quantity: 0, unit: it.unit };
-    const w = it.quantity ?? 1;
-    g.sum += price * w;
-    g.weight += w;
-    g.quantity += it.quantity ?? 0;
-    g.lines.push(it);
-    groups.set(it.materialId, g);
-  }
-  const rows = [];
-  for (const [id, g] of groups) {
-    const price = roundMoney(g.sum / g.weight, region);
-    const ref = inQuote.get(id).refPrice;
-    const ratio = ref > 0 ? price / ref : 1;
-    const suspicious = g.lines.some((l) => l.consistent === false) || !(price > 0) || ratio > INVOICE_LIMITS.suspiciousRatio || ratio < 1 / INVOICE_LIMITS.suspiciousRatio;
-    const selectable = price > 0 && price <= MAX_PRICE && !currencyMismatch;
-    rows.push({
-      id,
-      description: g.description,
-      quantity: g.quantity || null,
-      unit: g.unit,
-      price,
-      refPrice: ref,
-      ratio,
-      suspicious,
-      selectable,
-      selected: selectable && !suspicious,
-      lines: g.lines.length,
-    });
-  }
-  return { rows, ignored, currencyMismatch };
-}
-
-/** Overrides ({materialId: price per sale unit}) for the chosen rows. Never returns invalid prices. */
-export function overridesFromRows(rows, selectedIds) {
-  const chosen = new Set(selectedIds);
-  const out = {};
-  for (const r of rows) if (chosen.has(r.id) && r.selectable && r.price > 0 && r.price <= MAX_PRICE) out[r.id] = r.price;
-  return out;
 }
 
 // ---- network (direct to Google, with the user's own key: see gemini.js) -------------------------------------------------

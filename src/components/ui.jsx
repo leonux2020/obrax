@@ -299,57 +299,6 @@ export function Segmented({ label, value, options, onChange }) {
   );
 }
 
-export function Slider({ label, description, value, min, max, step = 1, suffix = '%', onChange }) {
-  const id = useId();
-  const pct = ((value - min) / (max - min)) * 100;
-  const clamp = (n) => Math.min(max, Math.max(min, n));
-  return (
-    <div className="card">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div>
-          <label htmlFor={id} className="text-lg font-medium">
-            {label}
-          </label>
-          {description && <p className="text-sm text-neutral-400">{description}</p>}
-        </div>
-        <span className="rounded-lg bg-brand px-3 py-1 text-xl font-medium tabular-nums text-black">
-          {value}
-          {suffix}
-        </span>
-      </div>
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          aria-label={`${label} -${step}`}
-          onClick={() => onChange(clamp(value - step))}
-          className="h-12 w-12 shrink-0 rounded-xl border border-white/10 bg-white/5 text-2xl font-medium hover:bg-white/10"
-        >
-          −
-        </button>
-        <input
-          id={id}
-          type="range"
-          className="slider"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          style={{ '--p': `${pct}%` }}
-          onChange={(e) => onChange(clamp(Number(e.target.value)))}
-        />
-        <button
-          type="button"
-          aria-label={`${label} +${step}`}
-          onClick={() => onChange(clamp(value + step))}
-          className="h-12 w-12 shrink-0 rounded-xl border border-white/10 bg-white/5 text-2xl font-medium hover:bg-white/10"
-        >
-          +
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /**
  * Toggle switch on a pure-black card with an ultra-thin border. The whole row is the touch target
  * (one-hand friendly) and it is exposed as role="switch" with its label and description.
@@ -387,12 +336,4 @@ export function Switch({ checked, onChange, label, description, className = '', 
       </span>
     </button>
   );
-}
-
-export function Badge({ children, tone = 'green' }) {
-  const tones = {
-    green: 'bg-brand/15 text-brand-light border-brand/40',
-    white: 'bg-white/10 text-neutral-200 border-white/30',
-  };
-  return <span className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${tones[tone]}`}>{children}</span>;
 }

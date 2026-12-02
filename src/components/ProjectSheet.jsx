@@ -60,9 +60,8 @@ const ModeIcon = ({ mode }) => (
  * `requirePlace` (the app's creation): a name and a place (a non-empty city OR a point) are needed. A hand-typed city is enough, so a bad signal never blocks the job:
  * the silent healing finds its coordinates later. `lastPlace` = { cityOrRegion, location, regionCode? } of the latest job that has one.
  * Edit job (the pencil inside the project): all the fields + client phone + finished / frozen switches + delete.
- * `draftMode`: the pencil of a DRAFT (a job not stored yet): the edit layout, but the budget model is still choosable and there is nothing to close or delete.
  */
-export default function ProjectSheet({ project, draftMode = false, onSave, onDelete, onClose, locate = currentPosition, detectRegion = detectCurrentRegion, defaultRegion = null, requirePlace = false, lastPlace = null, reverse = reverseCity, search = null, searchDelay = SEARCH_DEBOUNCE_MS }) {
+export default function ProjectSheet({ project, onSave, onDelete, onClose, locate = currentPosition, detectRegion = detectCurrentRegion, defaultRegion = null, requirePlace = false, lastPlace = null, reverse = reverseCity, search = null, searchDelay = SEARCH_DEBOUNCE_MS }) {
   const { t, lang } = useI18n();
   const [ask, confirmNode] = useConfirm();
   const editing = Boolean(project);
@@ -211,7 +210,7 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
   const budgetBlock = (
     <>
       {/* 1. the budget model comes FIRST: how the job is sold decides everything below (turnkey = one global value, detailed = partida by partida) */}
-      {(!editing || draftMode) && (
+      {!editing && (
         <div data-testid="budget-model-block">
           <p className="label">{t('newp.budget')}</p>
           <div role="radiogroup" aria-label={t('newp.budget')} className="grid grid-cols-2 gap-4" data-testid="budget-model">
@@ -236,7 +235,7 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
           </div>
         </div>
       )}
-      {editing && !draftMode && project.budgetModel && (
+      {editing && project.budgetModel && (
         <p className="text-sm font-light text-neutral-400" data-testid="budget-model-readonly">
           {t('newp.budget')}: {t(`newp.budget.${project.budgetModel}`)}
         </p>
@@ -471,7 +470,7 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
           </>
         )}
 
-        {editing && !draftMode && (
+        {editing && (
           <>
             <SectionTitle>{t('edit.sectionState')}</SectionTitle>
             <Switch checked={form.closed} onChange={set('closed')} label={t('proj.closeSwitch')} description={t('proj.closeSwitch.desc')} data-testid="project-closed" />
@@ -512,7 +511,7 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
             </Button>
           </div>
         )}
-        {editing && !draftMode && (
+        {editing && (
           <Button
             variant="danger"
             className="w-full !min-h-[44px] text-sm"

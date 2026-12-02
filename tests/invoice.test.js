@@ -3,35 +3,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   parseAmount,
   normalizeExtraction,
-  planInvoicePrices,
-  overridesFromRows,
   requestExtraction,
   InvoiceError,
   ERROR_CODES,
   INVOICE_LIMITS,
 } from '../src/lib/invoice.js';
-import { newDraft } from '../src/lib/draft.js';
-import { computeAll } from '../src/lib/engine.js';
-import { taxRateFor } from '../src/lib/pricing.js';
-import { CATALOG } from '../src/lib/catalog.js';
-import { getRegion } from '../src/lib/regions.js';
 import { compressInvoiceImage, PhotoError } from '../src/lib/photos.js';
 import { DICT } from '../src/lib/dict.js';
 import { GEMINI_BASE, buildGeminiRequest } from '../src/lib/geminiRequests.js';
 import { clearGeminiKey, setGeminiKey } from '../src/lib/geminiKey.js';
 import { TEST_KEY, geminiError, geminiReply } from './helpers/gemini.js';
 import { LANGS } from '../src/lib/regions.js';
-import { isPro, setSimulatedPro, SIM_PRO_KEY, isProFeature } from '../src/lib/pro.js';
+import { isPro, setSimulatedPro, SIM_PRO_KEY } from '../src/lib/pro.js';
 
-const NOW = new Date(2026, 9, 22, 9, 0, 0).getTime();
-const region = getRegion('CL');
-
-function validDraft() {
-  const d = newDraft('CL'); // default partida: slab -> cement, sand, gravel, mesh, poly
-  d.partidas[0].dims = { ...d.partidas[0].dims, length: 6, width: 4 };
-  return d;
-}
-const quote = () => computeAll(validDraft(), NOW).quote;
 const line = (over = {}) => ({ description: 'x', materialId: 'cement_bag', quantity: 10, unitPriceText: '4.990', priceBasis: 'sale_unit', ...over });
 
 describe('parseAmount: figures exactly as printed, in any country format', () => {
@@ -89,81 +73,6 @@ describe('normalizeExtraction: nothing the model prints can break the app', () =
   it('flags a line whose quantity x price does not match its printed total', () => {
     const [ok, bad, unknown] = normalizeExtraction({ items: [line({ lineTotalText: '49.900' }), line({ lineTotalText: '4.990' }), line({ lineTotalText: undefined })] }).items;
     expect([ok.consistent, bad.consistent, unknown.consistent]).toEqual([true, false, null]);
-  });
-});
-
-describe('planInvoicePrices: map invoice lines onto the CURRENT quote', () => {
-  const q = quote();
-  const ids = q.items.map((i) => i.id);
-  const plan = (items, extra = {}, opts = {}) => planInvoicePrices({ currency: 'CLP', items, ...extra }, { quoteItems: q.items, region, taxRate: 0.19, ...opts });
-
-  it('the sample quote uses the materials we map to', () => {
-    for (const id of ['cement_bag', 'sand']) expect(ids).toContain(id);
-  });
-
-  it('price per SALE unit, rounded to the currency, selected by default', () => {
-    const { rows, ignored, currencyMismatch } = plan([line(), line({ materialId: 'sand', unitPriceText: '14.500' }), line({ materialId: null, description: 'Flete' })]);
-    expect(currencyMismatch).toBe(false);
-    expect(rows.map((r) => [r.id, r.price, r.selected, r.selectable])).toEqual([
-      ['cement_bag', 4990, true, true],
-      ['sand', 14500, true, true],
-    ]);
-    expect(ignored).toEqual([{ description: 'Flete', reason: 'nomatch' }]);
-  });
-
-  it('a price quoted per BASE unit is converted with the sale size (sand: per m3 -> big bag of 0.5 m3)', () => {
-    const { rows } = plan([line({ materialId: 'sand', unitPriceText: '29.000', priceBasis: 'base_unit', lineTotalText: undefined })]);
-    expect(CATALOG.sand.size).toBe(0.5);
-    expect(rows[0].price).toBe(14500);
-  });
-
-  it('prices printed WITH tax are taxed out for the quote (tax is added again by the quote)', () => {
-    const { rows } = plan([line({ unitPriceText: '5.938' })], { taxIncluded: true }); // 4990 * 1.19
-    expect(rows[0].price).toBe(4990);
-    expect(plan([line({ unitPriceText: '5.938' })], { taxIncluded: false }).rows[0].price).toBe(5938);
-  });
-
-  it('several lines of one material become one quantity-weighted average', () => {
-    const { rows } = plan([line({ quantity: 10, unitPriceText: '5.000' }), line({ quantity: 30, unitPriceText: '4.000' })]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ price: 4250, lines: 2, quantity: 40 });
-  });
-
-  it('materials the quote does not use are ignored, a foreign currency blocks application, absurd prices are not preselected', () => {
-    const out = plan([line({ materialId: 'paint_bucket', unitPriceText: '60.000' })]);
-    expect(out.rows).toEqual([]);
-    expect(out.ignored[0]).toMatchObject({ reason: 'notinquote', materialId: 'paint_bucket' });
-
-    const usd = planInvoicePrices({ currency: 'USD', items: [line({ unitPriceText: '4,99' })] }, { quoteItems: q.items, region, taxRate: 0 });
-    expect(usd.currencyMismatch).toBe(true);
-    expect(usd.rows[0]).toMatchObject({ selectable: false, selected: false });
-    expect(overridesFromRows(usd.rows, ['cement_bag'])).toEqual({});
-
-    const odd = plan([line({ unitPriceText: '4.990.000', lineTotalText: undefined }), line({ materialId: 'sand', unitPriceText: '14.500', quantity: 2, lineTotalText: '9.000' })]);
-    const cement = odd.rows.find((r) => r.id === 'cement_bag');
-    expect(cement).toMatchObject({ suspicious: true, selected: false, selectable: true }); // user may still opt in
-    expect(odd.rows.find((r) => r.id === 'sand')).toMatchObject({ suspicious: true, selected: false }); // total does not match
-  });
-
-  it('overridesFromRows only returns chosen, valid prices', () => {
-    const { rows } = plan([line(), line({ materialId: 'sand', unitPriceText: '14.500' })]);
-    expect(overridesFromRows(rows, ['sand'])).toEqual({ sand: 14500 });
-    expect(overridesFromRows(rows, [])).toEqual({});
-    expect(overridesFromRows(rows, ['gravel', 'x'])).toEqual({});
-  });
-
-  it('applying the overrides REPLACES the simulated prices in the quote (manual source, new total)', () => {
-    const d = validDraft();
-    const before = computeAll(d, NOW).quote;
-    const { rows } = planInvoicePrices({ currency: 'CLP', items: [line({ unitPriceText: '9.990' })] }, { quoteItems: before.items, region, taxRate: taxRateFor(region, d.finance) });
-    const after = computeAll({ ...d, overrides: overridesFromRows(rows, ['cement_bag']) }, NOW).quote;
-    const was = before.items.find((i) => i.id === 'cement_bag');
-    const now = after.items.find((i) => i.id === 'cement_bag');
-    expect(was.source).toBe('ref');
-    expect(now.source).toBe('manual');
-    expect(now.unitPrice).toBe(9990);
-    expect(now.total).toBe(now.packs * 9990);
-    expect(after.total).not.toBe(before.total);
   });
 });
 
@@ -270,10 +179,9 @@ describe('invoice photo compression (receipts need more detail than evidence pho
 });
 
 describe('PRO gate (simulated): nobody is PRO unless the development switch was used', () => {
-  it('isPro is false by default; the switch is a local flag; AI reading is a PRO feature', () => {
+  it('isPro is false by default; the switch is a local flag', () => {
     localStorage.clear();
     expect(isPro()).toBe(false);
-    expect(isProFeature('ai')).toBe(true);
     setSimulatedPro(true);
     expect(localStorage.getItem(SIM_PRO_KEY)).toBe('1');
     expect(isPro()).toBe(true);

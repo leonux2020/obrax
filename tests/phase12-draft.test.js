@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
 // "Nuevo proyecto" (Sprint 14B) opens the quick Geo-First sheet (name + place): nothing is in the database until "Crear proyecto", and cancelling writes nothing.
-// (The old draft / simulation screen is no longer reachable from "+"; its bar and words keep their own source checks at the end of this file.)
+// (The old draft / simulation screen is gone since 19C: DraftBar and its words were deleted; the live flow keeps every test below.)
 import React, { act } from 'react';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
 import App from '../src/App.jsx';
 import { projectStore } from '../src/lib/projectStore.js';
 import { FREE_PROJECT_LIMIT } from '../src/lib/pro.js';
-import { DICT } from '../src/lib/dict.js';
 import { resetToasts } from '../src/lib/notify.js';
 import { q, flush, click, createHost, createProjectViaDraft, saveDraftAs, deviceBack } from './helpers/appHarness.js';
 
@@ -155,19 +153,5 @@ describe('what did not change', () => {
     expect(q('pro-paywall')).not.toBeNull();
     expect(q('new-form')).toBeNull();
     expect(q('draft-bar')).toBeNull();
-  });
-});
-
-describe('source + words', () => {
-  const read = (f) => readFileSync(f, 'utf8');
-  it('the draft UI keeps the OLED contract: no borders / outlines / grey backgrounds in the new bar', () => {
-    const src = read('src/components/workspace/DraftBar.jsx');
-    expect(src).not.toMatch(/\bborder|outline-|bg-(neutral|gray|zinc|slate|stone)-\d/);
-    expect(src).toContain('active:scale-95');
-  });
-  it('the draft words exist in the six languages and are really translated', () => {
-    const keys = ['ws.draft.namePh', 'ws.sim.label', 'ws.sim.stale', 'ws.draft.simulate', 'ws.draft.save', 'ws.draft.nameTitle', 'ws.draft.nameSave', 'ws.draft.saved', 'ws.draft.leaveTitle', 'ws.draft.keep', 'ws.draft.discard'];
-    for (const k of keys) for (const l of ['es', 'en', 'pt', 'fr', 'it', 'de']) expect(DICT[l][k]?.length, `${l} ${k}`).toBeGreaterThan(2);
-    for (const k of ['ws.draft.simulate', 'ws.draft.save', 'ws.draft.discard']) expect(DICT.en[k]).not.toBe(DICT.es[k]);
   });
 });

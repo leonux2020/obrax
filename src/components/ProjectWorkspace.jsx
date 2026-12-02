@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { useI18n } from '../lib/i18n.jsx';
 import { useMarketClock } from '../lib/marketClock.js';
 import { computeAll } from '../lib/engine.js';
@@ -13,11 +13,12 @@ import { repriceProject, repricedCount } from '../lib/projectTotals.js';
 import { savedMeta } from '../lib/priceBook.js';
 import { lookupPrice } from '../lib/baseCatalog.js';
 import { useOnline } from '../lib/useOnline.js';
+import { FREE_PROJECT_LIMIT, isPro } from '../lib/pro.js';
 import { useProjectBook, usePriceFeed, usePriceStatus } from '../lib/usePrices.js';
 import { pushToast } from '../lib/notify.js';
 import { buildDossierDocuments, runExport } from '../lib/exportActions.js';
 import { warmPdfEngine } from '../lib/reportPdf.js';
-import { buildManualExpense, duplicateNotice, headerModel, initialWorkspaceState, padTaxPct, partidaGroups, priceStatusLine, projectManualPrice, quoteLock, unlockQuote, withPriceOverride, withReferencePrice, workspaceReducer } from '../lib/workspaceModel.js';
+import { buildManualExpense, duplicateNotice, headerModel, initialWorkspaceState, padTaxPct, partidaGroups, priceStatusLine, projectManualPrice, quoteLock, setProjectClosed, unlockQuote, withPriceOverride, withReferencePrice, workspaceReducer } from '../lib/workspaceModel.js';
 import BottomSheet from './BottomSheet.jsx';
 import { countPhotos } from '../lib/photos.js';
 import Logbook from './Logbook.jsx';
@@ -33,7 +34,6 @@ import CashBlock from './workspace/CashBlock.jsx';
 import CrewBlock from './workspace/CrewBlock.jsx';
 import TimelineBlock from './workspace/TimelineBlock.jsx';
 import Dock, { ExportIcon } from './workspace/Dock.jsx';
-import DraftBar, { DraftLeaveSheet, DraftNameSheet } from './workspace/DraftBar.jsx';
 import ExpensesBlock, { ManualExpenseSheet } from './workspace/ExpensesBlock.jsx';
 import ExportSheet from './workspace/ExportSheet.jsx';
 import FinanceBlock from './workspace/FinanceBlock.jsx';
@@ -79,18 +79,13 @@ export function nextProjectStep(project) {
  *   TACTICAL  (default, from "Proyectos")           the operational workspace below;
  *   AUDIT     (`fromAccounting`, from "Contabilidad") a pure financial ledger: cockpit + receipt stack, nothing operational (ProjectAudit).
  * `rendition` ({ onClose, onRetry, onReconnect, needsReconnect, queue }) feeds the audit mode's "Cerrar Rendición" bar.
- *
- * DRAFT / SIMULATION (`sandbox` = { onSave(name), onDiscard(), onKeep(), leaveAsk }): the same screen for a job that is NOT in the database yet ("Nuevo proyecto"
- * lands here). The name is typed in the header, the big figures start at 0 and say "(Simulación)", the six tiles work on a virtual project, and the dock
- * (Bitácora, Cámara...) is replaced by SIMULAR / CALCULAR (refresh the figures, save nothing) and GUARDAR PROYECTO (ask for a name if there is none, then
- * hand the project to the app, which stores it and shows this very screen in its normal state).
  */
 export default function ProjectWorkspace({ fromAccounting = false, rendition = null, ...props }) {
   if (fromAccounting) return <ProjectAudit project={props.project} rendition={rendition} />;
   return <TacticalWorkspace {...props} />;
 }
 
-function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, sandbox = null, projects = [], onOpenSquadra = null }) {
+function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, projects = [], onOpenSquadra = null }) {
   const i18n = useI18n();
   const { t, region } = i18n;
   const draft = project.draft;
@@ -111,13 +106,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   );
   const total = result.valid ? result.quote.total : 0;
   const cash = cashSummary(total, project.payments);
-  // DRAFT: the big figures are a SNAPSHOT taken by "Simular / Calcular" (0 until then); they never follow the typing by themselves
-  const [sim, setSim] = useState(null);
-  const simulate = () => setSim({ total, valid: result.valid, cash });
-  const stale = Boolean(sandbox && sim && (sim.total !== total || sim.cash.paid !== cash.paid));
-  const model = sandbox
-    ? headerModel({ project, total: sim ? sim.total : 0, valid: sim ? sim.valid : true, cash: sim ? sim.cash : cashSummary(0, []), liquid: 0, now: Date.now() })
-    : headerModel({ project, total, valid: result.valid, cash, liquid: liquidity(project.payments, project.expenses, project.advances), now: Date.now() });
+  const model = headerModel({ project, total, valid: result.valid, cash, liquid: liquidity(project.payments, project.expenses, project.advances), now: Date.now() });
   const locked = quoteLock(draft);
   const groups = useMemo(() => partidaGroups(result, draft), [result, draft]);
   const queued = receipts?.rows.filter((r) => r.projectId === project.id) ?? [];
@@ -129,13 +118,6 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
     return { ...initialWorkspaceState(), open: first ? { [first.id]: true } : {} };
   });
   const toggle = (id, open) => dispatch({ type: 'toggle', id, open });
-  // DRAFT: the details sheet can turn the job into a single global line (turnkey) AFTER this screen mounted: that first line opens too
-  const hadPartidas = useRef(groups.length > 0);
-  useEffect(() => {
-    const first = groups.find((g) => g.incomplete);
-    if (sandbox && !hadPartidas.current && groups.length > 0 && first) dispatch({ type: 'toggle', id: first.id, open: true });
-    hadPartidas.current = groups.length > 0;
-  }, [groups, sandbox]);
   // the device's Back closes the last opened partida accordion instead of leaving the project (the grid menus are bottom sheets: they are
   // back-stack layers by themselves, see Block.jsx)
   const partidaOpen = useMemo(() => Object.fromEntries(Object.entries(ui.open).filter(([id]) => !MENU_BLOCKS.includes(id))), [ui.open]);
@@ -190,7 +172,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
 
   // ---- "Actualizar precios": the market prices the capsule took are retaken from the live book; manual prices (overrides, typed rentals) stay ----------
   const statusLine = priceStatusLine(priceStatus);
-  const canReprice = !sandbox && !locked && !model.closed && result.valid;
+  const canReprice = !locked && !model.closed && result.valid;
   const reprice = () => {
     if (!canReprice) return;
     const next = repriceProject(project);
@@ -236,8 +218,9 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   const openDock = (name) => dispatch({ type: 'sheet', name });
   const setList = (key) => (list) => setProject((p) => ({ ...p, [key]: list }));
   // "Cerrar obra": the same standard closure as the switch of the job's details (closedAt = now, an earlier closing date is kept); the app then shows the Post-Mortem
-  const closeJob = () => setProject((p) => ({ ...p, closedAt: p.closedAt || Date.now() }));
-  const askClose = () => ask({ message: t('ws.close.ask'), confirmLabel: t('ws.close.confirm'), danger: false }, closeJob);
+  const closeJob = () => setProject((p) => setProjectClosed(p, true));
+  // the free plan is told once, in the question itself, that the closed job keeps counting toward its free-job limit (PRO has no limit: no line)
+  const askClose = () => ask({ message: isPro() ? t('ws.close.ask') : `${t('ws.close.ask')} ${t('ws.close.limitNote', { n: FREE_PROJECT_LIMIT })}`, confirmLabel: t('ws.close.confirm'), danger: false }, closeJob);
   // 19A: the SOFT duplicate check, one for every channel that reaches this screen (manual form, receipt sheet): the same day + the same amount as an expense already in the
   // job asks through ConfirmSheet ("save anyway?"); nothing is blocked, two purchases of the same price do happen. `proceed` runs on the user's yes (or at once, with no twin).
   const guardDuplicate = (lines, proceed) => {
@@ -281,15 +264,6 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   };
   const park = (image) => enqueueReceipt({ projectId: project.id, image, regionCode, currency: region.currency, lang: i18n.lang });
   const title = projectTitle(project) || t('proj.untitled');
-  // DRAFT: the name lives in the header; GUARDAR without one asks for it in a soft sheet
-  const [namingFor, setNamingFor] = useState(null); // null | 'save'
-  const setName = (value) => setDraft((d) => ({ ...d, project: { ...d.project, name: sanitizeText(value, 60) } }));
-  const requestSave = () => {
-    const name = sanitizeText(projectTitle(project), 60).trim();
-    if (name) sandbox.onSave(name);
-    else setNamingFor('save');
-  };
-
   return (
     <main className="mx-auto min-h-[100dvh] w-full max-w-3xl bg-black pb-40 text-neutral-200" data-testid="project-workspace" data-locked={locked || undefined}>
       <HeaderZone
@@ -302,7 +276,6 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         onEdit={onEdit}
         onCash={openCash}
         onUnlock={() => dispatch({ type: 'sheet', name: 'unlock' })}
-        sandbox={sandbox ? { name: projectTitle(project), onName: setName, stale } : null}
       />
 
       <div className="space-y-3 px-3 pt-3">
@@ -311,13 +284,13 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
             {t(`ws.guide.${step}`)}
           </p>
         )}
-        {step === 'add_partida' && !sandbox && !locked && (
+        {step === 'add_partida' && !locked && (
           // an empty job is not an empty screen: ONE tap adds and opens the first partida (nothing is created by itself, so deleting them all never loops)
           <button type="button" onClick={addPartida} data-testid="ws-first-partida" className="flex min-h-[44px] items-center rounded-full bg-white/5 px-5 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
             {t('ws.guide.addNow')}
           </button>
         )}
-        {!sandbox && (statusLine || canReprice) && (
+        {(statusLine || canReprice) && (
           <div className="flex items-center justify-between gap-3 px-1">
             {statusLine ? (
               <p data-testid="price-status" data-state={priceStatus.state} className="min-w-0 flex-1 text-xs font-light text-neutral-400">
@@ -333,32 +306,30 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
             )}
           </div>
         )}
-        <PartidaList draft={draft} groups={groups} open={ui.open} locked={Boolean(locked)} onBlocked={blocked} showErrors onToggle={toggle} onUpdate={updatePartida} onTask={changeTask} onAdd={addPartida} onRemove={removePartida} onPrice={openPrice} result={result} setDraft={setDraft} projectLocation={location} mode={sandbox ? 'create' : 'edit'} projects={projects} />
+        <PartidaList draft={draft} groups={groups} open={ui.open} locked={Boolean(locked)} onBlocked={blocked} showErrors onToggle={toggle} onUpdate={updatePartida} onTask={changeTask} onAdd={addPartida} onRemove={removePartida} onPrice={openPrice} result={result} setDraft={setDraft} projectLocation={location} mode="edit" projects={projects} />
         {/* the quick-control grid (Android settings style): each circle opens its content in a bottom sheet */}
         <div className="grid grid-cols-3 gap-4 p-4" data-testid="ws-menu">
         <CrewBlock project={project} result={result} setProject={setProject} open={ui.open.crew} onToggle={toggle} geocode={geocode} onOpenSquadra={onOpenSquadra} />
         <FinanceBlock draft={draft} locked={Boolean(locked)} onBlocked={blocked} setDraft={edit} open={ui.open.finance} onToggle={toggle} />
-        <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} liquid={sandbox ? null : projectLiquidity(project)} taxReserve={sandbox ? 0 : projectTaxReserve(project)} />
+        <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} liquid={projectLiquidity(project)} taxReserve={projectTaxReserve(project)} />
         <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} onCompose={() => openDock('log')} />
-        <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} onAdd={sandbox || project.closedAt ? null : openManual} />
+        <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} onAdd={project.closedAt ? null : openManual} />
         <TimelineBlock project={project} setProject={setProject} onBlocked={blocked} open={ui.open.timeline} onToggle={toggle} />
-        {!sandbox && (
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'sheet', name: 'export' })}
-            aria-haspopup="dialog"
-            data-testid="ws-export"
-            className="col-span-3 flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-white/5 text-sm font-light text-neutral-300 transition active:scale-95 active:opacity-70"
-          >
-            <ExportIcon />
-            {t('ws.dock.export')}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => dispatch({ type: 'sheet', name: 'export' })}
+          aria-haspopup="dialog"
+          data-testid="ws-export"
+          className="col-span-3 flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-white/5 text-sm font-light text-neutral-300 transition active:scale-95 active:opacity-70"
+        >
+          <ExportIcon />
+          {t('ws.dock.export')}
+        </button>
         </div>
         {/* machinery has no module of its own: each task lists the machines it uses; exceptions surface in the tray */}
         <AlertTray alerts={projectAlerts(project, t, { now: Date.now(), budget: result.valid ? total : null, queue: queued, money: (n) => i18n.moneyIn(n, projectMarket(project).currency) }).filter((a) => a.kind !== 'deadline')} />
       </div>
-      {!sandbox && !project.closedAt && (
+      {!project.closedAt && (
         <div className="flex justify-center px-3 pt-4">
           <button type="button" onClick={askClose} data-testid="ws-close-project" className="flex min-h-[44px] items-center rounded-full px-5 text-sm font-light text-neutral-400 transition active:scale-95 active:opacity-70">
             {t('ws.close.btn')}
@@ -366,7 +337,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         </div>
       )}
 
-      {sandbox ? <DraftBar onSimulate={simulate} onSave={requestSave} /> : <Dock onOpen={openDock} queued={queued.filter((r) => r.status === 'pending' || r.status === 'sending').length} />}
+      <Dock onOpen={openDock} queued={queued.filter((r) => r.status === 'pending' || r.status === 'sending').length} />
 
       {padId && padLookup && (
         <SupplierPad
@@ -420,18 +391,6 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         </KeyGate>
       )}
       {manual && <ManualExpenseSheet onSave={saveManual} onClose={() => setManual(false)} />}
-      {sandbox && namingFor && (
-        <DraftNameSheet
-          initial=""
-          onClose={() => setNamingFor(null)}
-          onConfirm={(name) => {
-            setNamingFor(null);
-            setName(name);
-            sandbox.onSave(name);
-          }}
-        />
-      )}
-      {sandbox?.leaveAsk && <DraftLeaveSheet onKeep={sandbox.onKeep} onSave={() => { sandbox.onKeep(); requestSave(); }} onDiscard={sandbox.onDiscard} />}
       {confirmNode}
     </main>
   );
