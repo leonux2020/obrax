@@ -11,6 +11,19 @@ import BottomSheet from './BottomSheet.jsx';
 import Hourglass from './Hourglass.jsx';
 
 /**
+ * "Ingresar gasto sin boleta": the discreet way out of the receipt flow when there is no photo, no Gemini key or no connection. It opens the SAME manual form as "+ Gasto" in
+ * the Gastos sheet (workspace/ExpensesBlock.jsx, ManualExpenseSheet): this is only the door. It is also shown by the key request (KeyGate `extra`), BEFORE any key exists.
+ */
+export function ReceiptManualLink({ onClick }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" onClick={onClick} data-testid="receipt-manual" className="flex min-h-[44px] w-full items-center justify-center rounded-full bg-white/5 px-5 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+      {t('exp.manual.shortcut')}
+    </button>
+  );
+}
+
+/**
  * QUEUE-FIRST (fire-and-forget). With `onQueue` (the app always passes it) the sheet NEVER waits for the AI: the photo is compressed on the device
  * (local, instant), written to the deferred queue (receiptQueue.js, IndexedDB, status "pending") and the camera is free again at once, with a green
  * "Guardada. Procesando en segundo plano..." toast. The network is not the sheet's business any more: receiptSync.js (the background worker) calls Gemini
@@ -23,7 +36,7 @@ import Hourglass from './Hourglass.jsx';
  * The photo is compressed on the device and sent straight to Google with the user's own key (BYOK, lib/gemini.js); no intermediate server sees it.
  * Without a key the sheet is not even opened: the soft key request (GeminiKey.jsx, KeyGate) comes first.
  */
-export default function ReceiptSheet({ onSave, onClose, onQueue, existing = [], prepareImage = compressInvoiceImage, fetchImpl, today = Date.now, resolveFx = resolveRate }) {
+export default function ReceiptSheet({ onSave, onClose, onQueue, onManual = null, existing = [], prepareImage = compressInvoiceImage, fetchImpl, today = Date.now, resolveFx = resolveRate }) {
   const { t, region, lang, money, moneyIn } = useI18n();
   const [phase, setPhase] = useState('pick'); // 'pick' | 'reading' | 'review' (the last two only without a queue: the fallback flow)
   const [error, setError] = useState('');
@@ -170,6 +183,7 @@ export default function ReceiptSheet({ onSave, onClose, onQueue, existing = [], 
             <Button variant="secondary" className="w-full" onClick={() => fileRef.current?.click()} data-testid="receipt-upload">
               {t('inv.upload')}
             </Button>
+            {onManual && <ReceiptManualLink onClick={onManual} />}
             <p className="pt-2 text-xs text-neutral-400">{t('inv.privacy')}</p>
           </div>
         )}

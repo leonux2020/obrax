@@ -4,13 +4,30 @@
 
 import { MAX_PRICE } from './pricing.js';
 
-const MAX_INT_DIGITS = 10;
-
 /** Start the pad on the current value. The first digit typed REPLACES it (`fresh`), like a calculator. */
 export function padInit(value, decimals = 2) {
   const d = Math.max(0, Math.min(4, Math.round(decimals)));
   const text = typeof value === 'number' && Number.isFinite(value) && value > 0 ? String(Number(value.toFixed(d))) : '';
   return { text, decimals: d, fresh: text !== '' };
+}
+
+/** The text a digit would make, or null when the pad refuses it for its own shape (decimals full). The old 10-integer-digit rule is now the MAX_PRICE rule (1e9 has 10 digits, so an 11th always passes it). */
+function digitText(state, digit) {
+  const base = state.fresh ? '' : state.text;
+  const [int, frac] = base.split('.');
+  if (frac !== undefined) return frac.length >= state.decimals ? null : `${base}${digit}`;
+  if (int === '0') return digit; // no leading zeros
+  return `${base}${digit}`;
+}
+
+/**
+ * That digit would take the number over MAX_PRICE: the pad refuses it (padReduce) and the component says so. Before 19A the pad let a 10-digit number like
+ * 9.999.999.999 be typed and padValue() quietly turned it into "nothing to apply": the user saw a price on the display that was never applied.
+ */
+export function padCapped(state, action) {
+  if (action?.type !== 'digit' || !/^\d$/.test(action.digit)) return false;
+  const text = digitText(state, action.digit);
+  return text !== null && Number(text) > MAX_PRICE;
 }
 
 export function padReduce(state, action) {
@@ -19,10 +36,8 @@ export function padReduce(state, action) {
   switch (action.type) {
     case 'digit': {
       if (!/^\d$/.test(action.digit)) return state;
-      const [int, frac] = base.split('.');
-      if (frac !== undefined) return frac.length >= decimals ? { ...state, fresh: false } : { ...state, text: `${base}${action.digit}`, fresh: false };
-      if (int === '0') return { ...state, text: action.digit, fresh: false }; // no leading zeros
-      return int.length >= MAX_INT_DIGITS ? { ...state, fresh: false } : { ...state, text: `${base}${action.digit}`, fresh: false };
+      const next = digitText(state, action.digit);
+      return next === null || Number(next) > MAX_PRICE ? { ...state, fresh: false } : { ...state, text: next, fresh: false };
     }
     case 'dot':
       if (decimals === 0 || base.includes('.')) return { ...state, text: base, fresh: false };

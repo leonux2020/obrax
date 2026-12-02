@@ -3,6 +3,7 @@
 // UNTRUSTED and goes through normalizeWorker, which also validates the sensitive part of the file (health and emergency data).
 
 import { markDeleted } from './tombstones.js';
+import { projectStore } from './projectStore.js';
 import { WORKER_SPECIALTIES, newEntryId } from './ledger.js';
 import { sanitizePhone, sanitizeText } from './sanitize.js';
 import { toCoord } from './geoDistance.js';
@@ -186,14 +187,22 @@ export function loadWorkers() {
   }
 }
 
-/** Writes the (normalized) list; returns it. A full / blocked storage returns the list anyway (the caller keeps it in memory). */
+/**
+ * Writes the (normalized) list; returns it. A full / blocked storage returns the list anyway (the caller keeps it in memory) but it is NEVER silent any more:
+ * the failure goes to the same channel as every other local write (projectStore.reportDegraded -> the "not saved" banner), so the user knows the Squadra
+ * edit lives in memory only. The report itself can never throw.
+ */
 export function saveWorkers(list) {
   const clean = normalizeWorkers(list);
   try {
     if (clean.length) window.localStorage.setItem(WORKERS_KEY, JSON.stringify(clean));
     else window.localStorage.removeItem(WORKERS_KEY);
-  } catch {
-    /* storage full / blocked */
+  } catch (err) {
+    try {
+      projectStore.reportDegraded(err && typeof err === 'object' ? err : 'local'); // quota -> 'quota'; blocked / private mode -> 'error'
+    } catch {
+      /* the notice is a courtesy: it never breaks the save */
+    }
   }
   emitChanged();
   return clean;

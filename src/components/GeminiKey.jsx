@@ -99,13 +99,14 @@ export function GeminiKeyField({ onSaved, autoFocus = false, testId = 'gemini-ke
 }
 
 /** The soft modal asked when AI reading is opened without a key: what it is, the field and the link to create one for free. */
-export function GeminiKeySheet({ onClose, onSaved }) {
+export function GeminiKeySheet({ onClose, onSaved, extra = null }) {
   const { t } = useI18n();
   return (
     <BottomSheet title={t('gemini.sheet.title')} onClose={onClose} dock>
       <div className="mt-2 space-y-5" data-testid="gemini-key-sheet">
         <p className="text-base font-light leading-snug text-neutral-300">{t('gemini.sheet.body')}</p>
         <GeminiKeyField onSaved={onSaved} autoFocus testId="gemini-sheet-key" />
+        {extra}
       </div>
     </BottomSheet>
   );
@@ -115,7 +116,7 @@ export function GeminiKeySheet({ onClose, onSaved }) {
  * Renders `children` (the AI feature) only when this device has a key; otherwise the soft key sheet. Saving the key swaps it for the
  * feature in place; closing the sheet closes the feature (`onClose`).
  */
-export function KeyGate({ onClose, children }) {
+export function KeyGate({ onClose, children, extra = null }) {
   const key = useGeminiKey();
-  return key ? children : <GeminiKeySheet onClose={onClose} />;
+  return key ? children : <GeminiKeySheet onClose={onClose} extra={extra} />; // `extra`: a way out that needs no key (19A: "Ingresar gasto sin boleta"), shown right under the key field
 }

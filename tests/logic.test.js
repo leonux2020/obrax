@@ -45,7 +45,7 @@ describe('sanitization', () => {
     expect(coerceNumber(NaN)).toBeNull();
     expect(coerceNumber(Infinity)).toBeNull();
     expect(coerceNumber({ a: 1 })).toBeNull();
-    expect(coerceNumber('1e9')).toBe(19); // "1e9" -> digits only => "19"
+    expect(coerceNumber('1e9', { max: 1e9 })).toBe(1e9); // 19D-A: "1e9" is read as 1e9 (it used to be mangled into 19, a silent 1000x error)
   });
   it('strips markup from text', () => {
     expect(sanitizeText('<img src=x onerror=alert(1)> Casa')).not.toMatch(/[<>]/);

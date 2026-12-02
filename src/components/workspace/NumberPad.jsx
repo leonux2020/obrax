@@ -1,8 +1,9 @@
-import { useReducer, useRef } from 'react';
+import { useReducer, useRef, useState } from 'react';
 import { useBackLayer } from '../../lib/backStack.js';
 import { useI18n } from '../../lib/i18n.jsx';
 import { useSheetSwipe } from '../../lib/useSheetSwipe.js';
-import { padDisplay, padInit, padIsZero, padReduce, padValue } from '../../lib/numpad.js';
+import { padCapped, padDisplay, padInit, padIsZero, padReduce, padValue } from '../../lib/numpad.js';
+import { MAX_PRICE } from '../../lib/pricing.js';
 
 // the pad's own reducer plus one more step: `set` puts a computed value on the display (a digit typed after it starts a fresh number)
 const padStep = (state, action) => (action.type === 'set' ? { ...padInit(action.value, state.decimals), fresh: true } : padReduce(state, action));
@@ -31,9 +32,16 @@ export default function NumberPad({ title, unit = '', value, decimals = 2, max =
   const [state, dispatch] = useReducer(padStep, undefined, () => padInit(value, decimals));
   const decimal = new Intl.NumberFormat(locale).formatToParts(1.5).find((p) => p.type === 'decimal')?.value ?? '.';
 
+  const [capped, setCapped] = useState(false); // the last digit was refused because it would pass MAX_PRICE: said quietly under the display, never dropped in silence
+
   const press = (action) => {
+    if (padCapped(state, action)) {
+      setCapped(true);
+      return;
+    }
     const next = padReduce(state, action);
     if (next === state) return;
+    setCapped(false);
     const v = padValue(next);
     if (max !== null && v !== null && v > max) return; // that digit would go over the limit: ignored
     dispatch(action);
@@ -92,7 +100,13 @@ export default function NumberPad({ title, unit = '', value, decimals = 2, max =
         >
           {padDisplay(state, locale)}
         </p>
-        <p className="mb-3 min-h-[1rem] text-right text-xs text-neutral-400">{foot}</p>
+        {capped ? (
+          <p role="status" data-testid="pad-limit" className="mb-3 min-h-[1rem] text-right text-xs font-light text-[#e8c35f]/90">
+            {t('ws.pad.max', { max: new Intl.NumberFormat(locale).format(MAX_PRICE) })}
+          </p>
+        ) : (
+          <p className="mb-3 min-h-[1rem] text-right text-xs text-neutral-400">{foot}</p>
+        )}
         {adjust && typed !== null && (
           <button type="button" onClick={adjusted} data-testid="pad-adjust" className="mb-2 ml-auto flex min-h-[44px] items-center rounded-full bg-white/5 px-4 text-sm font-normal text-brand/90 transition active:scale-95 active:opacity-70">
             {adjust.label}

@@ -5,7 +5,9 @@ import { LEVEL_COLOR } from '../components/levelStyle.js';
 import { MAX_PRICE } from './pricing.js';
 import { dayDiff, isClosed, parseDay, projectLevel } from './projects.js';
 import { parseISODay, spanDays } from './schedule.js';
-import { CREW_LIMIT, LEDGER_LIMITS, PHASE_LIMIT, newEntryId, normalizeAdvances, normalizeCrew, normalizeDiscounts, normalizePhases, projectTaxRate } from './ledger.js';
+import { CREW_LIMIT, LEDGER_LIMITS, PHASE_LIMIT, dayOf, newEntryId, normalizeAdvances, normalizeCrew, normalizeDiscounts, normalizePhases, projectTaxRate } from './ledger.js';
+import { expensesFromRows } from './receipt.js';
+import { sanitizeText } from './sanitize.js';
 import { sortPhases, syncDates } from './phases.js';
 import { DEFAULT_MACHINERY, MACHINE_IDS } from './machinery.js';
 import { savedMeta } from './priceBook.js';
@@ -410,6 +412,32 @@ export function headerModel({ project, total, valid, cash, liquid = 0, now = Dat
     physical: physicalProgress(project),
   };
 }
+
+// ---- the manual expense (19A): the same record a scanned receipt line becomes, typed by hand, 100 % offline -------------------------------------------------
+/**
+ * One expense typed by hand ("+ Gasto" / "Ingresar gasto sin boleta"): `input` = { amount, description?, supplier?, date? }, `ctx` = { currency, now }.
+ * It goes through `expensesFromRows` (the very constructor of a receipt line: id, docId, category, printed date and currency) and keeps `updatedAt`, so the
+ * ledger (normalizeExpenses), the Drive merge and every total treat it exactly like a scanned one. The day is the typed one or, when missing / broken, today (`ctx.now`).
+ * Null when the amount is not a finite number between 0 and the ledger cap: nothing is ever built from NaN, 0, a negative, a string or an absurd figure.
+ */
+export function buildManualExpense(input, ctx = {}) {
+  const amount = input && typeof input === 'object' ? input.amount : null;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > LEDGER_LIMITS.maxAmount) return null;
+  const now = Number.isFinite(ctx.now) && ctx.now > 0 ? ctx.now : 0;
+  const typed = typeof input.date === 'string' && parseDay(input.date) ? input.date : '';
+  const date = typed || (now ? dayOf(now) : '');
+  const currency = typeof ctx.currency === 'string' && /^[A-Z]{3}$/.test(ctx.currency) ? ctx.currency : '';
+  const [line] = expensesFromRows([{ selected: true, amount: Math.round(amount * 100) / 100, description: sanitizeText(input.description, 120).trim(), category: 'other' }], {
+    supplier: sanitizeText(input.supplier, 60).trim(),
+    date,
+    currency,
+    now,
+  });
+  return line ? { ...line, ...(now ? { updatedAt: now } : {}) } : null;
+}
+
+/** Which sentence the soft duplicate question uses: "…hoy" when the expense is dated today, "…el {date}" otherwise. `date` is the ISO day of the new expense (or ''). */
+export const duplicateNotice = (date, now) => (!date || date === dayOf(now) ? { key: 'exp.dup.today', date: '' } : { key: 'exp.dup.day', date });
 
 // ---- screen state (what is open) ---------------------------------------------------------------------------------------------
 export const SHEETS = Object.freeze(['log', 'camera', 'scan', 'export', 'cash', 'unlock', 'sign']);

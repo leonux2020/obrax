@@ -296,17 +296,63 @@ function trailingProject(desc, ctx) {
   return null;
 }
 
-function parseExpense(s, ctx) {
-  const lead = s.match(EXPENSE_RE);
-  const amountPart = lead ? lead[1].match(AMOUNT_RE) : null;
+// 19A: how a crew really dictates an expense: "anoto 15 mil de cemento", "registro 12 mil en arena", "gasté 5000 en clavos", "pagué 20 mil de flete", "compré 15 mil en fierro",
+// "registra 5000 de cemento", "agrego un gasto de 8 mil", "I spent 5000 on nails", "ho speso 5000 per chiodi": a verb (1st person or imperative), the amount, a connector and
+// what it was. The word "gasto" is optional. The figure straight after the verb must be followed by a connector (or by nothing, when the sentence itself says it is an expense):
+// "anoto 3 bolsas de cemento" is a quantity, never a $3 expense, and "pagué 20 mil a Pedro" is a payment to a person: both are null.
+const SPEND_VERBS = 'gast[eé]|pagu[eé]|compr[eé]|pago|compro|ho\\s+speso|ho\\s+pagato|ho\\s+comprato|spendo|i\\s+spent|i\\s+paid|i\\s+bought|spent|paid|bought';
+const NOTE_VERBS = 'anoto|anota|anotar|registro|registra|registrar|agrego|agrega|agregar|a[ñn]ado|a[ñn]ade|annoto|annota|aggiungo|aggiungi|log|record|register|add';
+const NATURAL_RE = re(`${LEAD}(?:(${SPEND_VERBS})|(?:${NOTE_VERBS}))\\s+(?:(?:${ART})\\s+){0,3}(?:(gasto|spesa|expense|cost)\\s+)?(.+)$`);
+const FIRST_PERSON_NOTE = /^\s*(?:(?:por favor|please|per favore|oye|hey)[,\s]+)?(?:anoto|registro|agrego|a[ñn]ado|annoto|aggiungo)\s/i;
+const DEFAULT_NAME = { es: 'Gasto', it: 'Spesa', en: 'Expense' };
+
+// A SECOND amount of money inside the description ("12 mil en cemento y 8 mil en clavos"). Money = a multiplier ("8 mil", "2 millones"), a symbol or a currency word
+// ("$4.500", "300 pesos"), or a plain figure that follows an "and" / a comma and is big (>= 1000) or introduces something ("y 800 en clavos"). A bare small figure
+// ("2 camiones", "3 bolsas") is a quantity, a date is not an amount. Only DIFFERENT values count: "12 mil, o sea 12000" is one amount said twice.
+const MONEY_TOKEN = new RegExp(`(?<![\\d.,])([$€£])?\\s?(\\d(?:[\\d.,]*\\d)?)(?:\\s*(${MULTIPLIER_SRC})${MULTIPLIER_END})?(?:\\s*(?:(?:de|di)\\s+)?(${CURRENCY})(?![a-zà-ÿ]))?`, 'gi');
+const AND_BEFORE = /(?:^|\s)(?:y|e|and|plus|m[aá]s|\+)\s*$|[,;]\s*$/i;
+const INTRODUCES = /^\s*(?:en|de|del|di|per|para|for|on|in|por|:)\s/i;
+function otherAmounts(text, first) {
+  const body = String(text).replace(/\d{4}-\d{2}-\d{2}/g, ' ');
+  const found = [];
+  for (const m of body.matchAll(MONEY_TOKEN)) {
+    const value = parseAmount(m[3] ? `${m[2]}${m[3]}` : m[2]);
+    if (value === null || Math.abs(value - first) <= 0.005 || found.includes(value)) continue;
+    const joined = AND_BEFORE.test(body.slice(0, m.index)) && (value >= 1000 || INTRODUCES.test(body.slice(m.index + m[0].length)));
+    if (m[1] || m[3] || m[4] || joined) found.push(value);
+  }
+  return found;
+}
+
+/**
+ * The shared tail of every expense command: "<amount> <connector> <what> [en <job>]" -> add_expense, a { type: 'multi_amount', amounts } signal (2+ different amounts: NOTHING is
+ * created, the caller asks for one expense at a time so no amount is swallowed into a description), or null. `natural` = the 19A phrases (strict about what follows the figure);
+ * `nameless` lets the sentence name the expense itself ("agrego un gasto de 8 mil" -> "Gasto").
+ */
+function expenseFrom(body, ctx, { natural = false, nameless = false } = {}) {
+  const amountPart = body.match(AMOUNT_RE);
   const amount = amountPart ? parseAmount(amountPart[1]) : null;
-  const rest = amountPart ? amountPart[2].replace(CONNECTOR_RE, '').trim() : '';
-  if (amount === null || !rest) return null;
-  const found = trailingProject(rest, ctx);
+  if (amount === null) return null;
+  const tail = amountPart[2].trim();
+  if (natural && tail && !CONNECTOR_RE.test(`${tail} `)) return null;
+  const rest = tail.replace(CONNECTOR_RE, '').trim();
+  if (!rest && !nameless) return null;
+  const others = otherAmounts(rest, amount);
+  if (others.length) return { type: 'multi_amount', amounts: [amount, ...others] };
+  const found = rest ? trailingProject(rest, ctx) : null;
   if (found?.abort) return null;
   const project = found ? found.project : activeOf(ctx).project;
-  const description = clean(found ? found.description : rest, 120);
+  const description = clean(found ? found.description : rest, 120) || (nameless ? DEFAULT_NAME[ctx.lang] || DEFAULT_NAME.es : '');
   return project && description ? { type: 'add_expense', projectId: project.id, amount, description } : null;
+}
+
+function parseExpense(s, ctx) {
+  const lead = s.match(EXPENSE_RE);
+  if (lead) return expenseFrom(lead[1], ctx);
+  const m = s.match(NATURAL_RE);
+  if (!m) return null;
+  // spend verbs ("gasté", "pagué", "compré"...) and a noun ("un gasto de…") say it is an expense by themselves; a bare "registro 12 mil" does not (what is it?)
+  return expenseFrom(m[3], ctx, { natural: true, nameless: Boolean(m[1] || (m[2] && FIRST_PERSON_NOTE.test(s))) });
 }
 
 /** The "en Casa Silva: …" prefix of a reminder: { project, text } | { abort } | null. */
@@ -612,7 +658,7 @@ export function parseDirectVoiceAction(text, options) {
   const o = isObj(options) ? options : {};
   const s = typeof text === 'string' ? text.normalize('NFC').trim() : '';
   if (!s || s.length > 600) return null;
-  const ctx = { projects: arr(o.projects), active: o.activeProjectId, now: o.now, reminders: arr(o.reminders) };
+  const ctx = { projects: arr(o.projects), active: o.activeProjectId, now: o.now, reminders: arr(o.reminders), lang: o.lang };
   return (
     parseRemoveReminder(s, ctx) ||
     parseCompleteReminder(s, ctx) ||
@@ -1013,10 +1059,10 @@ export function describeAction(state, action, options) {
 const YES_WORDS = new Set(['confirmo', 'confirma', 'confirmar', 'confermo', 'conferma', 'confirm', 'si', 'dale', 'ok', 'okay', 'yes', 'deacuerdo', 'vale', 'perfecto']);
 const NO_WORDS = new Set(['no', 'cancela', 'cancelar', 'annulla', 'cancel']);
 // natural ways to drop a card, said as a whole short phrase (accent-free, lower case)
-const NO_PHRASES = new Set(['no gracias', 'mejor no', 'dejalo', 'dejalo asi', 'olvidalo', 'lascia perdere', 'meglio di no', 'no grazie', 'never mind', 'forget it']);
+const NO_PHRASES = new Set(['no gracias', 'mejor no', 'no mejor no', 'no mejor', 'mejor que no', 'dejalo', 'dejalo asi', 'olvidalo', 'lascia perdere', 'meglio di no', 'no grazie', 'never mind', 'forget it']);
 
 /**
- * 'yes' | 'no' | null for what the user said while a card waits ("Sí.", "de acuerdo", "Cancelar!", "no gracias", "déjalo", "lascia perdere", "never mind").
+ * 'yes' | 'no' | null for what the user said while a card waits ("Sí.", "de acuerdo", "Cancelar!", "no gracias", "mejor no", "no, mejor no", "déjalo", "lascia perdere", "never mind").
  * A phrase with ANY digit ("12000 sí", "sí 5000", "no 5000") is null: an amount next to the answer may be a correction, never a blind yes or no. Mixed or longer phrases are null too.
  */
 export function voiceVerdict(text) {

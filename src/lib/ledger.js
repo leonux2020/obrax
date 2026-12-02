@@ -375,6 +375,25 @@ export function dayOf(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/**
+ * The soft duplicate check, ONE for every channel (manual, voice, receipt): the expense of `list` booked the SAME DAY for the SAME amount (tolerance 0.005), or null.
+ * `candidate` = { amount, date? , at? }: its day is `date` (YYYY-MM-DD) or, without one, the day of `at`. An existing expense counts on its printed `date` or, without
+ * one, on the day it was registered (`at`). The shop, the text and the category are NOT compared (a dictated "cemento" and a scanned "Sodimac" are the same purchase),
+ * and no clock is read here: the caller says which day it is. It only ever informs: the user decides (two purchases of the same price do happen).
+ */
+export function findSameDayExpense(list, candidate) {
+  const amount = candidate && typeof candidate === 'object' ? candidate.amount : null;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return null;
+  const when = day(candidate.date) || (Number.isFinite(candidate.at) && candidate.at > 0 ? dayOf(candidate.at) : '');
+  if (!when) return null;
+  const hit = (Array.isArray(list) ? list : []).find((e) => {
+    if (!e || typeof e !== 'object') return false;
+    const eDay = day(e.date) || (Number.isFinite(e.at) && e.at > 0 ? dayOf(e.at) : '');
+    return eDay === when && Math.abs(baseOf(e) - amount) <= 0.005;
+  });
+  return hit ?? null;
+}
+
 /** Rented tools / machinery not given back yet whose return day is today (or already past). */
 export function rentalsDue(expenses = [], now = Date.now()) {
   const today = dayOf(now);

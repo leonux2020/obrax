@@ -3,7 +3,7 @@ import { useI18n } from '../lib/i18n.jsx';
 import { useMarketClock } from '../lib/marketClock.js';
 import { computeAll } from '../lib/engine.js';
 import { freezeSignature, pricingTime, planningTimeline } from '../lib/signature.js';
-import { LEDGER_LIMITS, cashSummary, liquidity, newEntryId, projectMarket, withProjectContext } from '../lib/ledger.js';
+import { LEDGER_LIMITS, cashSummary, findSameDayExpense, liquidity, newEntryId, projectMarket, withProjectContext } from '../lib/ledger.js';
 import { MAX_PARTIDAS, newPartida } from '../lib/draft.js';
 import { TASKS, defaultDims } from '../lib/tasks.js';
 import { projectClient, projectTitle } from '../lib/projects.js';
@@ -18,14 +18,14 @@ import { useProjectBook, usePriceFeed, usePriceStatus } from '../lib/usePrices.j
 import { pushToast } from '../lib/notify.js';
 import { buildDossierDocuments, runExport } from '../lib/exportActions.js';
 import { warmPdfEngine } from '../lib/reportPdf.js';
-import { headerModel, initialWorkspaceState, padTaxPct, partidaGroups, priceStatusLine, projectManualPrice, quoteLock, unlockQuote, withPriceOverride, withReferencePrice, workspaceReducer } from '../lib/workspaceModel.js';
+import { buildManualExpense, duplicateNotice, headerModel, initialWorkspaceState, padTaxPct, partidaGroups, priceStatusLine, projectManualPrice, quoteLock, unlockQuote, withPriceOverride, withReferencePrice, workspaceReducer } from '../lib/workspaceModel.js';
 import BottomSheet from './BottomSheet.jsx';
 import { countPhotos } from '../lib/photos.js';
 import Logbook from './Logbook.jsx';
 import { notePhotosFor } from '../lib/notePhotos.js';
 import { receiptPhotosFor } from '../lib/receiptPhotos.js';
 import { useAccordionBack } from '../lib/useAccordionBack.js';
-import ReceiptSheet from './ReceiptSheet.jsx';
+import ReceiptSheet, { ReceiptManualLink } from './ReceiptSheet.jsx';
 import { KeyGate } from './GeminiKey.jsx';
 import SignatureSheet from './SignatureSheet.jsx';
 import SnapGrid, { PhotoEditToggle } from './SnapGrid.jsx';
@@ -35,7 +35,7 @@ import CrewBlock from './workspace/CrewBlock.jsx';
 import TimelineBlock from './workspace/TimelineBlock.jsx';
 import Dock, { ExportIcon } from './workspace/Dock.jsx';
 import DraftBar, { DraftLeaveSheet, DraftNameSheet } from './workspace/DraftBar.jsx';
-import ExpensesBlock from './workspace/ExpensesBlock.jsx';
+import ExpensesBlock, { ManualExpenseSheet } from './workspace/ExpensesBlock.jsx';
 import ExportSheet from './workspace/ExportSheet.jsx';
 import FinanceBlock from './workspace/FinanceBlock.jsx';
 import LogBlock from './workspace/LogBlock.jsx';
@@ -236,6 +236,14 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   // ---- dock + the rest ----------------------------------------------------------------------------------------------------------------
   const openDock = (name) => (name === 'scan' && !aiAccess ? onPro('ai') : dispatch({ type: 'sheet', name }));
   const setList = (key) => (list) => setProject((p) => ({ ...p, [key]: list }));
+  // 19A: the SOFT duplicate check, one for every channel that reaches this screen (manual form, receipt sheet): the same day + the same amount as an expense already in the
+  // job asks through ConfirmSheet ("save anyway?"); nothing is blocked, two purchases of the same price do happen. `proceed` runs on the user's yes (or at once, with no twin).
+  const guardDuplicate = (lines, proceed) => {
+    const twin = lines.find((e) => findSameDayExpense(project.expenses, { amount: e.amount, date: e.date, at: e.at }));
+    if (!twin) return proceed();
+    const note = duplicateNotice(twin.date, Date.now());
+    return ask({ message: t(note.key, { date: note.date ? i18n.date(new Date(`${note.date}T12:00:00`)) : '' }), confirmLabel: t('exp.dup.confirm'), danger: false }, proceed);
+  };
   const saveExpenses = async (list, extra = {}) => {
     let lines = list;
     if (extra.image) {
@@ -248,8 +256,26 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         /* a photo that cannot be kept never blocks the expenses */
       }
     }
-    setProject((p) => ({ ...p, expenses: [...withProjectContext(p, lines), ...p.expenses].slice(0, LEDGER_LIMITS.expenses) })); // each line inherits this project's id / currency / place
+    guardDuplicate(lines, () => {
+      setProject((p) => ({ ...p, expenses: [...withProjectContext(p, lines), ...p.expenses].slice(0, LEDGER_LIMITS.expenses) })); // each line inherits this project's id / currency / place
+      closeSheet();
+    });
+  };
+  // the manual expense (19A): ONE sheet, opened from "+ Gasto" (Gastos) and from "Ingresar gasto sin boleta" (the receipt flow, with or without a key)
+  const [manual, setManual] = useState(false);
+  const openManual = () => {
+    dispatch({ type: 'toggle', id: 'expenses', open: false });
     closeSheet();
+    setManual(true);
+  };
+  const saveManual = (input) => {
+    const line = buildManualExpense({ ...input, description: sanitizeText(input.description, 120).trim() || t('exp.fallback') }, { currency: region.currency, now: Date.now() });
+    if (!line) return;
+    guardDuplicate([line], () => {
+      setProject((p) => ({ ...p, expenses: [...withProjectContext(p, [line]), ...p.expenses].slice(0, LEDGER_LIMITS.expenses) }));
+      setManual(false);
+      dispatch({ type: 'toggle', id: 'expenses', open: true }); // back to the list: the new line and the total are right there
+    });
   };
   const park = (image) => enqueueReceipt({ projectId: project.id, image, regionCode, currency: region.currency, lang: i18n.lang });
   const title = projectTitle(project) || t('proj.untitled');
@@ -312,7 +338,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         <FinanceBlock draft={draft} locked={Boolean(locked)} onBlocked={blocked} setDraft={edit} open={ui.open.finance} onToggle={toggle} />
         <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} />
         <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} onCompose={() => openDock('log')} />
-        <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} />
+        <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} onAdd={sandbox || project.closedAt ? null : openManual} />
         <TimelineBlock project={project} setProject={setProject} onBlocked={blocked} open={ui.open.timeline} onToggle={toggle} />
         {!sandbox && (
           <button
@@ -380,10 +406,11 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
       )}
       {ui.sheet === 'camera' && <PhotoSheet photos={photos} setPhotos={setPhotos} projectId={project.id} onClose={closeSheet} />}
       {ui.sheet === 'scan' && (
-        <KeyGate onClose={closeSheet}>
-          <ReceiptSheet onSave={saveExpenses} existing={project.expenses} onQueue={park} onClose={closeSheet} />
+        <KeyGate onClose={closeSheet} extra={project.closedAt ? null : <ReceiptManualLink onClick={openManual} />}>
+          <ReceiptSheet onSave={saveExpenses} existing={project.expenses} onQueue={park} onManual={project.closedAt ? null : openManual} onClose={closeSheet} />
         </KeyGate>
       )}
+      {manual && <ManualExpenseSheet onSave={saveManual} onClose={() => setManual(false)} />}
       {sandbox && namingFor && (
         <DraftNameSheet
           initial=""

@@ -13,7 +13,7 @@
 import { InvoiceError, candidateText, geminiGenerate, GEMINI_LIMITS, parseImageDataUrl } from './gemini.js';
 import { getGeminiKey } from './geminiKey.js';
 import { DEFAULT_MODEL, FALLBACK_MODEL, thinkingFor } from './geminiRequests.js';
-import { dayOf, expensesTotal } from './ledger.js';
+import { dayOf, expensesTotal, findSameDayExpense } from './ledger.js';
 import { EDIT_ACTION_TYPES, describeAction, extractProposedAction, parseDirectVoiceAction, resolveTargetProject } from './copilotActions.js';
 import { computeBurnRate, computeProjectHealth, rankProjectsByUrgency } from './projectHealth.js';
 import { isClosed } from './projects.js';
@@ -993,11 +993,33 @@ function previewOf(action, scope, lang) {
 
 const proposalText = (question, lang) => PROPOSAL_TEXT[detectQuestionLang(question, lang)];
 
+// 19A: two soft notices of the local expense parser, never blocking. MULTI: a dictation with 2+ different amounts creates NOTHING (a single expense would swallow the others
+// into its description): the user is asked for one expense at a time. DUPLICATE: the same amount on the same day already exists in the job: the card still comes, the text warns
+// (the user decides: two purchases of the same price do happen). The app's own sheets ask through ConfirmSheet; a chat card has no such step, so the sentence carries it.
+const MULTI_TEXT = {
+  es: (a) => `Oí varios montos (${a}). Dicta un gasto a la vez para no perder ninguno: dime primero uno y después el otro.`,
+  it: (a) => `Ho sentito più importi (${a}). Detta una spesa alla volta per non perderne nessuno: dimmi prima una e poi l’altra.`,
+  en: (a) => `I heard several amounts (${a}). Dictate one expense at a time so none is lost: tell me one first, then the other.`,
+};
+const DUPLICATE_TEXT = {
+  es: 'Ya existe un gasto por ese monto hoy: confírmala solo si son dos compras distintas.',
+  it: 'Esiste già una spesa con questo importo oggi: confermala solo se sono due acquisti diversi.',
+  en: 'An expense for that amount already exists today: confirm it only if they are two different purchases.',
+};
+
 /** A clear command of the user (log / expense / reminder), parsed on the device: { text, source: 'local', proposedAction, preview } or null. Never applied here. */
 function proposeLocally(question, scope, lang, when) {
   try {
     const action = parseDirectVoiceAction(question, { projects: arr(scope.projects), activeProjectId: scope.activeProjectId ?? scope.project?.id ?? null, reminders: arr(scope.reminders), now: when, lang });
-    return action ? { text: proposalText(question, lang), source: 'local', proposedAction: action, preview: previewOf(action, scope, detectQuestionLang(question, lang)) } : null;
+    if (!action) return null;
+    const said = detectQuestionLang(question, lang);
+    if (action.type === 'multi_amount') {
+      const project = previewProject({ type: 'add_expense' }, scope).project;
+      return { text: MULTI_TEXT[said](action.amounts.map((n) => formatMoney(project, n)).join(' · ')), source: 'local' };
+    }
+    const preview = previewOf(action, scope, said);
+    const twin = action.type === 'add_expense' ? findSameDayExpense(arr(previewProject(action, scope).project?.expenses), { amount: action.amount, at: when }) : null;
+    return { text: twin ? `${proposalText(question, lang)} ${DUPLICATE_TEXT[said]}` : proposalText(question, lang), source: 'local', proposedAction: action, preview };
   } catch {
     return null; // silent healing: a command that cannot be read just goes on as a question
   }
