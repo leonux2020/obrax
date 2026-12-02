@@ -213,6 +213,14 @@ export async function saveUserPrice(regionCode, kind, id, price, { store = price
   });
 }
 
+/**
+ * "Usar precio de referencia": forget the user's own price of ONE item (`kind` 'materials' | 'rent') in memory AND in storage, so the price book falls to the next level
+ * (supplier within 50 km > AI > base). It never touches the supplier directory (no `supplier`, no `near`): a supplier near the job keeps pricing it.
+ */
+export function clearUserPrice(regionCode, kind, id, opts = {}) {
+  return saveUserPrice(regionCode, kind, id, null, { ...opts, supplier: null, near: null });
+}
+
 /** Write any price typed in the last moments right now (e.g. when the screen closes). */
 export async function flushUserPrices(store = priceStore) {
   const regions = [...new Set([...pending.keys(), ...pendingSuppliers.keys()])];

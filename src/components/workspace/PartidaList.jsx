@@ -3,7 +3,7 @@ import { useI18n } from '../../lib/i18n.jsx';
 import { MAX_PARTIDAS } from '../../lib/draft.js';
 import { partidaTitle } from '../../lib/reports.js';
 import { LEVEL_COLOR } from '../levelStyle.js';
-import { priceCaption } from '../../lib/workspaceModel.js';
+import { originColor, priceCaption } from '../../lib/workspaceModel.js';
 import { buildPriceMemory, detectPriceDrift } from '../../lib/priceMemory.js';
 import { projectMarket } from '../../lib/ledger.js';
 import { useIsDesktop } from '../../lib/useIsDesktop.js';
@@ -119,7 +119,7 @@ export default function PartidaList({ draft, groups, open, locked, onBlocked, on
                                     {locked && <span aria-hidden="true">🔒 </span>}
                                     {money(r.unitPrice)}
                                   </span>
-                                  <span className="block text-xs font-semibold" style={{ color: r.origin === 'user' ? '#e8c35f' : '#a3a3a3' }}>
+                                  <span className="block text-xs font-semibold" style={{ color: originColor(r.origin) }}>
                                     {r.shared && <span aria-hidden="true">↔ </span>}
                                     {t(`ws.origin.${r.origin}`)}
                                   </span>

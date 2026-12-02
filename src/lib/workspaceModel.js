@@ -11,6 +11,7 @@ import { DEFAULT_MACHINERY, MACHINE_IDS } from './machinery.js';
 import { savedMeta } from './priceBook.js';
 import { aiRetailer } from './suppliers.js';
 import { getRegion } from './regions.js';
+import { releaseCapsuleItem } from './capsule.js';
 
 // ---- state of the job: the four-colour traffic light ---------------------------------------------------------------
 /** Blue = not started, green = on time, orange = close to the limit, red = overdue; grey = finished (Historial). */
@@ -79,6 +80,42 @@ export function withPriceOverride(draft, id, price) {
   else if (price === null) delete overrides[id];
   else return draft;
   return { ...draft, overrides };
+}
+
+/** Does THIS project hold a manual price for the item? A material: its own `overrides` entry; a machine: a rental typed in the project (`u`). `kind` is 'materials' | 'rent'. */
+export function projectManualPrice(draft, kind, id) {
+  if (kind === 'rent') return draft?.capsule?.rents?.[id]?.u === true;
+  const v = draft?.overrides?.[id];
+  return typeof v === 'number' && v > 0;
+}
+
+/**
+ * "Usar precio de referencia" in the project: the manual price of the item AND what the capsule froze for it are dropped, so no ghost price is left
+ * (the pad clears the user's book next, see priceFeed.clearUserPrice). A locked quote comes back untouched.
+ */
+export function withReferencePrice(draft, kind, id) {
+  if (quoteLock(draft)) return draft;
+  return releaseCapsuleItem(kind === 'rent' ? draft : withPriceOverride(draft, id, null), kind, id);
+}
+
+/** The colour of the small origin tag under a price (the user's own price in amber, the rest in quiet grey): ONE rule for materials and machinery. */
+export const originColor = (origin) => (origin === 'user' ? '#e8c35f' : '#a3a3a3');
+
+/** The line that says the real state of the price feed: `{ key, at }` with an existing `prices.live.*` key, or null while idle. */
+export function priceStatusLine(status) {
+  const at = Number(status?.at) || 0;
+  switch (status?.state) {
+    case 'loading':
+      return { key: 'prices.live.updating', at };
+    case 'fresh':
+      return { key: 'prices.live.fresh', at };
+    case 'cached':
+      return { key: 'prices.live.cached', at };
+    case 'sim':
+      return { key: status.reason === 'no_key' ? 'prices.live.noKey' : 'prices.live.sim', at };
+    default:
+      return null;
+  }
 }
 
 /**

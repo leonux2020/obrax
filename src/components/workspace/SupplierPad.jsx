@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../lib/i18n.jsx';
 import { SUPPLIER_RADIUS_KM, getCurrentCoords, haversineKm, normalizeCoords } from '../../lib/geoDistance.js';
-import { saveUserPrice } from '../../lib/priceFeed.js';
+import { clearUserPrice, saveUserPrice } from '../../lib/priceFeed.js';
+import { savedMaterial, savedRent } from '../../lib/priceBook.js';
+import { pushToast } from '../../lib/notify.js';
 import { stripTaxFromGross } from '../../lib/postMortem.js';
 import { getRegion } from '../../lib/regions.js';
 import { suggestSuppliers } from '../../lib/suppliers.js';
-import { useSuppliers } from '../../lib/usePrices.js';
+import { usePriceBook, useSuppliers } from '../../lib/usePrices.js';
 import NumberPad from './NumberPad.jsx';
 import SupplierBar from './SupplierBar.jsx';
 
@@ -23,11 +25,12 @@ import SupplierBar from './SupplierBar.jsx';
  *
  * Mount it with a `key` per target: the supplier choice lives as long as the pad is open.
  */
-export default function SupplierPad({ regionCode, kind, itemId, projectLocation = null, taxPct = null, initialSupplier = '', onApply = null, foot = '', onReset = null, onClose, ...pad }) {
+export default function SupplierPad({ regionCode, kind, itemId, projectLocation = null, taxPct = null, initialSupplier = '', onApply = null, foot = '', onReset = null, projectManual = false, onUseReference = null, onClose, ...pad }) {
   const { t } = useI18n();
   const market = getRegion(regionCode);
   const rate = typeof taxPct === 'number' && Number.isFinite(taxPct) ? taxPct : Math.round((market?.taxRate ?? 0) * 10000) / 100; // 0.19 -> 19
   const entries = useSuppliers(regionCode);
+  const book = usePriceBook(regionCode);
   const [name, setName] = useState(initialSupplier);
   const nameRef = useRef(initialSupplier);
   const lastRef = useRef(null); // last number typed in this session
@@ -68,13 +71,32 @@ export default function SupplierPad({ regionCode, kind, itemId, projectLocation 
     if (lastRef.current > 0) persist(lastRef.current); // the number already typed is now that supplier's
   };
 
+  // "Usar precio de referencia": offered while a MANUAL price is active (this project's own, or the user's own price in his book)
+  const manual = projectManual || (kind === 'rent' ? savedRent(book, regionCode, itemId) : savedMaterial(book, regionCode, itemId)) > 0;
+  const useReference = () => {
+    lastRef.current = null;
+    onUseReference?.(); // the project forgets its price and what its capsule froze for it...
+    clearUserPrice(regionCode, kind, itemId); // ...and the user's book (memory + IndexedDB) forgets it too: nothing left to bring the old number back
+    pushToast({ key: 'ws.pad.refDone', tone: 'ok' });
+    onClose();
+  };
+
   return (
     <NumberPad
       {...pad}
       foot={name ? t('ws.supplier.saveAt', { name }) : foot}
       note={rate > 0 ? t('ws.pad.net') : ''}
       adjust={rate > 0 ? { label: t('ws.pad.stripTax', { pct: String(rate) }), apply: (v) => stripTaxFromGross(v, rate, market?.currency ?? pad.decimals) } : null}
-      top={<SupplierBar suggestions={suggestions} value={name} onSelect={choose} onAdd={choose} />}
+      top={
+        <>
+          <SupplierBar suggestions={suggestions} value={name} onSelect={choose} onAdd={choose} />
+          {manual && onUseReference && (
+            <button type="button" onClick={useReference} data-testid="pad-use-reference" className="mb-1 ml-auto flex min-h-[44px] items-center rounded-full bg-white/5 px-4 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+              {t('ws.pad.useRef')}
+            </button>
+          )}
+        </>
+      }
       onChange={change}
       onReset={() => {
         lastRef.current = null;

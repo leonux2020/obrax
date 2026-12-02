@@ -9,15 +9,16 @@ import { TASKS, defaultDims } from '../lib/tasks.js';
 import { projectClient, projectTitle } from '../lib/projects.js';
 import { sanitizeText } from '../lib/sanitize.js';
 import { flushUserPrices } from '../lib/priceFeed.js';
+import { repriceProject, repricedCount } from '../lib/projectTotals.js';
 import { savedMeta } from '../lib/priceBook.js';
 import { lookupPrice } from '../lib/baseCatalog.js';
 import { useAiAccess } from '../lib/usePro.js';
 import { useOnline } from '../lib/useOnline.js';
-import { useProjectBook, usePriceFeed } from '../lib/usePrices.js';
+import { useProjectBook, usePriceFeed, usePriceStatus } from '../lib/usePrices.js';
 import { pushToast } from '../lib/notify.js';
 import { buildDossierDocuments, runExport } from '../lib/exportActions.js';
 import { warmPdfEngine } from '../lib/reportPdf.js';
-import { headerModel, initialWorkspaceState, padTaxPct, partidaGroups, quoteLock, unlockQuote, withPriceOverride, workspaceReducer } from '../lib/workspaceModel.js';
+import { headerModel, initialWorkspaceState, padTaxPct, partidaGroups, priceStatusLine, projectManualPrice, quoteLock, unlockQuote, withPriceOverride, withReferencePrice, workspaceReducer } from '../lib/workspaceModel.js';
 import BottomSheet from './BottomSheet.jsx';
 import { countPhotos } from '../lib/photos.js';
 import Logbook from './Logbook.jsx';
@@ -101,6 +102,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
 
   const location = project.location ? { lat: project.location.lat, lng: project.location.lng } : null;
   usePriceFeed(regionCode, { [regionCode]: [location] });
+  const priceStatus = usePriceStatus(regionCode); // the real state of the price service (AI / saved / simulation)
   const book = useProjectBook(regionCode, location); // the market's book where the supplier prices within 50 km of the job come first
   const priceTime = pricingTime(draft, now);
   const timeline = planningTimeline(draft, project);
@@ -188,6 +190,17 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   const padLookup = padId ? lookupPrice(padId, regionCode, { book, override: draft.overrides[padId] }) : null;
   const padItem = padId ? result.quote?.items?.find((x) => x.id === padId) : null;
 
+  // ---- "Actualizar precios": the market prices the capsule took are retaken from the live book; manual prices (overrides, typed rentals) stay ----------
+  const statusLine = priceStatusLine(priceStatus);
+  const canReprice = !sandbox && !locked && !model.closed && result.valid;
+  const reprice = () => {
+    if (!canReprice) return;
+    const next = repriceProject(project);
+    const n = repricedCount(project, next);
+    if (n > 0) setDraft(() => next.draft); // persisted like any edit of the quote
+    pushToast(n > 0 ? { key: 'ws.reprice.done', params: { n: String(n) }, tone: 'ok' } : { key: 'ws.reprice.same', tone: 'info' });
+  };
+
   // ---- export (always through lib/exportActions.js) + the client's signature -------------------------------------------------------
   const exportCtx = (p) => ({ project: p, result, total, priceTime, company, photos, i18n, setDraft, sendSheet: onSendSheet ? () => onSendSheet(p.id) : null });
   const deliverClientPdf = async (p) => {
@@ -270,6 +283,22 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
             {t(`ws.guide.${step}`)}
           </p>
         )}
+        {!sandbox && (statusLine || canReprice) && (
+          <div className="flex items-center justify-between gap-3 px-1">
+            {statusLine ? (
+              <p data-testid="price-status" data-state={priceStatus.state} className="min-w-0 flex-1 text-xs font-light text-neutral-400">
+                {t(statusLine.key, { date: i18n.date(new Date(statusLine.at)) })}
+              </p>
+            ) : (
+              <span className="flex-1" />
+            )}
+            {canReprice && (
+              <button type="button" onClick={reprice} data-testid="reprice-btn" className="flex min-h-[44px] shrink-0 items-center rounded-full bg-white/5 px-4 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+                {t('ws.reprice.btn')}
+              </button>
+            )}
+          </div>
+        )}
         <PartidaList draft={draft} groups={groups} open={ui.open} locked={Boolean(locked)} onBlocked={blocked} showErrors onToggle={toggle} onUpdate={updatePartida} onTask={changeTask} onAdd={addPartida} onRemove={removePartida} onPrice={openPrice} result={result} setDraft={setDraft} projectLocation={location} mode={sandbox ? 'create' : 'edit'} projects={projects} />
         {/* the quick-control grid (Android settings style): each circle opens its content in a bottom sheet */}
         <div className="grid grid-cols-3 gap-4 p-4" data-testid="ws-menu">
@@ -313,6 +342,8 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
           decimals={region.digits}
           foot={padLookup.source === 'user' ? t('ws.pad.saved') : `${t(`ws.origin.${padLookup.source}`)} · ${i18n.money(padItem?.unitPrice ?? padLookup.price ?? 0)}`}
           onApply={applyPrice(padId)}
+          projectManual={projectManualPrice(draft, 'materials', padId)}
+          onUseReference={() => edit((d) => withReferencePrice(d, 'materials', padId))} // project + capsule; the pad clears the user's book too
           onClose={closePad}
         />
       )}

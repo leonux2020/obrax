@@ -34,10 +34,15 @@ beforeEach(() => {
 });
 afterEach(() => h?.unmount());
 
+// Ajustes is a React.lazy chunk (17D): the first (cold) import can land after a fixed flush, so wait until it is really mounted (no assertion is relaxed)
+const untilMounted = async (testId, tries = 200) => {
+  for (let i = 0; i < tries && !q(testId); i += 1) await flush(25);
+};
 const openAjustes = async () => {
   h = createHost(App);
   await h.mount();
   await click(h.tab('Ajustes'));
+  await untilMounted('settings-view');
 };
 const typeArea = (el, value) =>
   act(() => {
@@ -184,6 +189,7 @@ describe('Ajustes: the "Squadra / Maestranzas" button', () => {
     h = createHost(App);
     await h.mount();
     await click(q('nav-settings'));
+    await untilMounted('settings-squadra');
     expect(q('settings-squadra').textContent).toContain('Elenco Lavoratori');
   });
 });

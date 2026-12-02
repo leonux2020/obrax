@@ -118,6 +118,25 @@ export function releaseCapsule(draft) {
   return { ...draft, capsule: normalizeCapsule({ ...draft.capsule, prices: {}, rents }) };
 }
 
+/**
+ * "Use the reference price" for ONE item: forget what the capsule froze for it (a material in every chain, or a machine's rental, typed or not), so the quote reads the
+ * next level of the hierarchy (supplier within 50 km > AI > base) and the next sealing takes the value of THAT moment. The rest of the capsule and the tax stay.
+ * A signed / frozen quote never changes. `kind` is 'materials' | 'rent'.
+ */
+export function releaseCapsuleItem(draft, kind, id) {
+  if (draft.signature || draft.frozen || !draft.capsule) return draft;
+  const cap = normalizeCapsule(draft.capsule);
+  if (!cap) return draft;
+  if (kind === 'rent') {
+    if (!cap.rents[id]) return draft;
+    const { [id]: _gone, ...rents } = cap.rents;
+    return { ...draft, capsule: normalizeCapsule({ ...cap, rents }) };
+  }
+  if (kind !== 'materials' || !Object.values(cap.prices).some((byId) => byId[id])) return draft;
+  const prices = Object.fromEntries(Object.entries(cap.prices).map(([chainKey, byId]) => [chainKey, Object.fromEntries(Object.entries(byId).filter(([k]) => k !== id))]));
+  return { ...draft, capsule: normalizeCapsule({ ...cap, prices }) };
+}
+
 /** Totals cached inside the project (derived: recalculated after every merge). */
 export function normalizeTotals(obj) {
   if (!obj || typeof obj !== 'object') return null;

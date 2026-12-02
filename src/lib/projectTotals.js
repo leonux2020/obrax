@@ -15,6 +15,9 @@ import { cashSummary, expensesTotal } from './ledger.js';
 import { canon } from './merge.js';
 import { normalizeCapsule, releaseCapsule } from './capsule.js';
 
+/** The source a sealed price keeps: a manual price is the USER's own (`saved`, shown as "Tu precio"), never disguised as the market reference. */
+export const sealSource = (source) => (source === 'manual' ? 'saved' : source);
+
 const liveBookOf = (project) => {
   const code = project.draft.regionCode;
   return applyNearby(currentBook(code), code, currentSuppliers(code), project.location); // the supplier prices within 50 km of the job
@@ -61,7 +64,7 @@ export function sealProject(project, { now = Date.now(), at = now } = {}) {
   for (const item of live.quote.items) {
     if (have[item.id]) continue;
     const p = live.prices[item.id];
-    add[item.id] = { p: p.price, r: p.ref, s: p.source === 'manual' ? 'ref' : p.source, c: p.chainId, at: stamp };
+    add[item.id] = { p: p.price, r: p.ref, s: sealSource(p.source), c: p.chainId, at: stamp };
   }
   const prices = Object.keys(add).length ? { ...cap.prices, [chainKey]: { ...have, ...add } } : cap.prices;
   if (prices !== cap.prices) changed = true;
@@ -86,6 +89,17 @@ export function sealProject(project, { now = Date.now(), at = now } = {}) {
 export function repriceProject(project, opts = {}) {
   if (!project?.draft || project.draft.signature || project.draft.frozen) return project;
   return sealProject({ ...project, draft: releaseCapsule(project.draft) }, opts);
+}
+
+/** How many frozen prices / rentals changed value (or are new) between two states of the same project: what "Actualizar precios" reports. */
+export function repricedCount(before, after) {
+  const a = normalizeCapsule(before?.draft?.capsule);
+  const b = normalizeCapsule(after?.draft?.capsule);
+  if (!b) return 0;
+  let n = 0;
+  for (const [chainKey, byId] of Object.entries(b.prices)) for (const [id, e] of Object.entries(byId)) if (a?.prices?.[chainKey]?.[id]?.p !== e.p) n += 1;
+  for (const [id, e] of Object.entries(b.rents)) if (!e.u && a?.rents?.[id]?.p !== e.p) n += 1;
+  return n;
 }
 
 /** The derived totals stored inside the project: budget with tax, collected, "Monto da incassare" (pending) and expenses. Never NaN. */
