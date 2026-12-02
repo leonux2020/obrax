@@ -714,14 +714,16 @@ describe('Zero-Stress markup and languages', () => {
   it('the chat and copilot modules own no key, no URL and no raw request: the only way out is the shared Gemini transport with the user key', () => {
     for (const f of ['components/AgentChat.jsx', 'lib/copilot.js', 'lib/copilotContext.js']) expect(read(f), f).not.toMatch(/fetch\(|XMLHttpRequest|AIza|generativelanguage|apiKey/i);
   });
-  it('the privacy notice is one short sentence in the 6 languages and names Gemini, with no photos / signatures / phones claim missing', () => {
+  it('the privacy notice is short, honest in the 6 languages (names Gemini, says the attached photos go too, asks for human verification) and no longer claims "no photos"', () => {
     const es = DICT.es['studio.chat.privacy'];
-    expect(es).toBe('Tus consultas envían a Google Gemini los nombres de obras, clientes, proveedores y trabajadores (sin fotos, firmas ni teléfonos).');
+    // 18A: the chat CAN send a photo the user attaches (copilot.js inlineData): the old "sin fotos" claim was false
+    expect(es).toBe('Con tu clave personal de Gemini, tus consultas, los datos de tus obras y las fotos que adjuntes voluntariamente viajan directo a Google AI, sin servidor intermedio (nunca firmas ni teléfonos). Verifica las respuestas de la IA antes de usarlas en presupuestos o pagos.');
     for (const lang of ['es', 'en', 'pt', 'it', 'fr', 'de']) {
       const txt = DICT[lang]['studio.chat.privacy'];
       expect(typeof txt, lang).toBe('string');
       expect(txt, lang).toContain('Gemini');
-      expect(txt.length, lang).toBeLessThanOrEqual(170);
+      expect(txt.length, lang).toBeLessThanOrEqual(420);
+      expect(txt, lang).not.toMatch(/sin fotos|senza foto|no photos|sem fotos|sans photos|keine Fotos|ohne Fotos/i);
       if (lang !== 'es') expect(txt, lang).not.toBe(es);
     }
   });

@@ -358,10 +358,16 @@ class Writer {
     return this.wrap(text, width);
   }
 
-  footers(leftText) {
+  /** @param nonTaxNote  optional legend ("Commercial estimate — not a tax document") printed small and muted just above the divider of EVERY page */
+  footers(leftText, nonTaxNote = '') {
     const total = this.doc.getNumberOfPages();
     for (let i = 1; i <= total; i += 1) {
       this.doc.setPage(i);
+      if (nonTaxNote) {
+        this.font('normal', 7);
+        this.color(C.muted);
+        this.text(nonTaxNote, MARGIN, PAGE_H - 14.5); // the body stops at PAGE_H - 23: nothing is covered
+      }
       this.font('normal', 7.5);
       this.color(C.muted);
       this.doc.setDrawColor(...C.line);
@@ -504,7 +510,7 @@ export async function renderClientPdf(model, { money, logo = null, appName = 'CU
     }
   }
 
-  w.footers(`${model.footer}${model.company.name ? ` - ${model.company.name}` : ''}`);
+  w.footers(`${model.footer}${model.company.name ? ` - ${model.company.name}` : ''}`, model.nonTaxNote);
   return doc;
 }
 
@@ -635,7 +641,7 @@ export async function renderTechPdf(model, { t, money, num = (n) => String(n), l
   for (const note of model.notes) w.paragraph(note, { size: 8, color: C.muted });
   w.paragraph(model.disclaimer, { size: 8, color: C.muted });
 
-  w.footers(`${model.footer}${model.company.name ? ` - ${model.company.name}` : ''} - ${t('pdf.internal')}`);
+  w.footers(`${model.footer}${model.company.name ? ` - ${model.company.name}` : ''} - ${t('pdf.internal')}`, model.nonTaxNote);
   return doc;
 }
 

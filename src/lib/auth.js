@@ -87,12 +87,13 @@ export const localUser = (name = '') => ({
 });
 
 // ---- Google Drive consent (the same native Google OAuth as the sign-in; no password is ever typed here) ----------
-// `drive.file` only gives access to files the app itself creates, never to the rest of the user's Drive: folders, PDFs, photos, the backup, and
-// the folder each Spreadsheet is moved into. `spreadsheets` is the Google Sheets API: it creates and fills the live rendición Spreadsheets.
-// Google takes the scopes of ONE request as a space-separated string (DRIVE_SCOPE); both must be granted (hasGrantedAllScopes).
+// `drive.file` is the ONLY scope CUBRAX asks for (a NON-sensitive one: no Google security assessment). It only gives access to files the app itself
+// creates, never to the rest of the user's Drive: folders, PDFs, photos, the backup, and the live rendición Spreadsheets. The Sheets API v4 accepts
+// `drive.file` too, but only on Spreadsheets this app created: the app creates its own (spreadsheets.create), moves it into its folder and fills it;
+// it never opens a Spreadsheet of the user. The sensitive `spreadsheets` scope (Google asks an app review for it) is NOT requested, nor needed.
+// Google takes the scopes of ONE request as a space-separated string (DRIVE_SCOPE); all must be granted (hasGrantedAllScopes).
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
-export const DRIVE_SCOPES = Object.freeze([DRIVE_FILE_SCOPE, SHEETS_SCOPE]);
+export const DRIVE_SCOPES = Object.freeze([DRIVE_FILE_SCOPE]);
 export const DRIVE_SCOPE = DRIVE_SCOPES.join(' ');
 
 const driveError = (code) => Object.assign(new Error(`drive:${code}`), { code });

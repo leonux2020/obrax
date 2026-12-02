@@ -40,7 +40,7 @@ export function buildRenditionSheets(projects, totals, { t, locale = 'es', curre
     const p = projects[0];
     const b = projectBalance(p, totals.get(p.id));
     summary.push(
-      [{ v: t('xl.title'), title: true }],
+      [{ v: t('xl.title'), title: true }, t('doc.nonTax')], // the header row also says it is not a tax document
       [bold(t('xl.project')), projectTitle(p) || t('proj.untitled')],
       [bold(t('xl.client')), projectClient(p) || ''],
       [bold(t('xl.dates')), [p.startDate, p.endDate].filter(Boolean).join(' → ')],
@@ -74,7 +74,7 @@ export function buildRenditionSheets(projects, totals, { t, locale = 'es', curre
     summary.push([bold(t('xl.total')), money(b.spent, true), p.expenses.length]);
   } else {
     summary.push(
-      [{ v: t('xl.titleGlobal'), title: true }],
+      [{ v: t('xl.titleGlobal'), title: true }, t('doc.nonTax')],
       [],
       [head(t('xl.project')), head(t('xl.client')), head(t('xl.currency')), head(t('xl.budget')), head(t('xl.paid')), head(t('xl.pending')), head(t('xl.expenses')), head(t('xl.advances')), head(t('xl.balance'))]
     );

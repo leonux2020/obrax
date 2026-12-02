@@ -161,7 +161,7 @@ describe('3. ReceiptSheet: the photo is parked; the user only sees "guardado en 
       expect(t('inv.privacy'), lang).toMatch(/Gemini/);
       for (const key of ['inv.err.not_configured', 'inv.err.network', 'prices.live.noKey']) expect(t(key), `${lang} ${key}`).not.toMatch(/servidor|server|serveur/i);
     }
-    expect(makeI18n('it', 'CL').t('inv.privacy')).toBe('La foto viene elaborata dal tuo dispositivo tramite Gemini (Google), inviata direttamente con la tua chiave personale; nessun server intermedio la vede e non viene salvata nel tuo progetto.');
+    expect(makeI18n('it', 'CL').t('inv.privacy')).toBe('La foto viene elaborata dal tuo dispositivo tramite Gemini (Google), inviata direttamente con la tua chiave personale; nessun server intermedio la vede e non viene salvata nel tuo progetto. Verifica gli importi letti dall\'IA prima di salvare.');
   });
 
   it('the new texts exist in the six languages', () => {

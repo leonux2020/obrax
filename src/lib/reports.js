@@ -144,6 +144,7 @@ export function buildClientModel({ draft, result, company, region, t, num, date 
         }
       : null,
     footer: t('report.generatedBy'),
+    nonTaxNote: t('doc.nonTax'), // "Commercial estimate — not a tax document": printed in the footer of the PDF
   };
 }
 
@@ -265,6 +266,7 @@ export function buildTechModel({ draft, result, company, region, t, num, unit, m
     notes: tasksUsed.map((id) => t(`note.${id}`)),
     disclaimer: t('prices.disclaimer'),
     footer: t('report.generatedBy'),
+    nonTaxNote: t('doc.nonTax'),
   };
 }
 

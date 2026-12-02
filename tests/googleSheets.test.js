@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
 import { createDriveClient, DriveError } from '../src/lib/drive.js';
-import { DRIVE_FILE_SCOPE, DRIVE_SCOPE, DRIVE_SCOPES, SHEETS_SCOPE } from '../src/lib/auth.js';
+import { DRIVE_FILE_SCOPE, DRIVE_SCOPE, DRIVE_SCOPES } from '../src/lib/auth.js';
 import { CSP_DIRECTIVES } from '../security/policy.js';
 import { syncDossier } from '../src/lib/driveExport.js';
 import { runExport } from '../src/lib/exportActions.js';
@@ -19,14 +19,13 @@ const folderOf = async (client) => client.ensureFolderPath(['Proyectos', 'Casa']
 const urls = (drive) => drive.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`);
 
 describe('1. OAuth scopes', () => {
-  it('drive.file (folders, PDFs, photos, the move) + spreadsheets (the Sheets API), as one space-separated request', () => {
+  it('drive.file ONLY (folders, PDFs, photos, the move AND the Sheets API v4 on the Spreadsheets the app created): the non-sensitive scope', () => {
     expect(DRIVE_FILE_SCOPE).toBe('https://www.googleapis.com/auth/drive.file');
-    expect(SHEETS_SCOPE).toBe('https://www.googleapis.com/auth/spreadsheets');
-    expect(DRIVE_SCOPES).toEqual([DRIVE_FILE_SCOPE, SHEETS_SCOPE]);
-    expect(DRIVE_SCOPE).toBe(`${DRIVE_FILE_SCOPE} ${SHEETS_SCOPE}`);
+    expect(DRIVE_SCOPES).toEqual([DRIVE_FILE_SCOPE]);
+    expect(DRIVE_SCOPE).toBe(DRIVE_FILE_SCOPE);
   });
 
-  it('a Google answer that did not grant BOTH scopes is not a connection', async () => {
+  it('a Google answer that did not grant the scope is not a connection', async () => {
     const { requestDriveAccess } = await import('../src/lib/auth.js');
     let asked = null;
     const gsi = (granted) => ({
@@ -41,7 +40,7 @@ describe('1. OAuth scopes', () => {
       },
     });
     await expect(requestDriveAccess({ enabled: true, load: async () => gsi(true) })).resolves.toEqual({ granted: true });
-    expect(asked).toEqual([DRIVE_FILE_SCOPE, SHEETS_SCOPE]);
+    expect(asked).toEqual([DRIVE_FILE_SCOPE]);
     await expect(requestDriveAccess({ enabled: true, load: async () => gsi(false) })).rejects.toMatchObject({ code: 'denied' });
   });
 });

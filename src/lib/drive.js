@@ -2,8 +2,8 @@
 // user's Drive when it does not exist) holding ONE consolidated JSON file. The backup is written ONLY inside that folder
 // (`parents`) and restored from it; the folder of the first versions ("CUBRAX") is only READ as a fallback so nobody loses
 // the copy they already had.
-// Scopes: drive.file (the app only ever sees the files it created itself, never the rest of the user's Drive) + spreadsheets (the Google Sheets
-// API, for the live rendición Spreadsheets: see upsertSpreadsheet).
+// Scope: drive.file ONLY (the app only ever sees the files it created itself, never the rest of the user's Drive). The Google Sheets API v4 (the live
+// rendición Spreadsheets: see upsertSpreadsheet) works under it too, because every Spreadsheet it touches was created by this app.
 // Pure of the browser: `fetchImpl`, `getToken` and `refreshToken` are injected so everything runs in Node tests.
 
 import { gridFor, sheetTitle, toValueSheets } from './sheetData.js';

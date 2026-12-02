@@ -498,7 +498,7 @@ describe('Google Drive consent (native OAuth, no passwords)', () => {
       oauth2: {
         hasGrantedAllScopes: () => true,
         initTokenClient: (cfg) => {
-          expect(cfg.scope).toBe('https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets');
+          expect(cfg.scope).toBe('https://www.googleapis.com/auth/drive.file');
           return { requestAccessToken: () => cfg.callback(resp) };
         },
         ...extra,
