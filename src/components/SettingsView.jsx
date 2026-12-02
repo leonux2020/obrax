@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import BackupBadge from './BackupBadge.jsx';
 import { useI18n } from '../lib/i18n.jsx';
 import { googleConfigured } from '../lib/auth.js';
@@ -65,6 +65,8 @@ export default function SettingsView({
   onSwitchAccount = null, // drops ONLY the Drive connection (token + flags); the local data is never touched
   backup = null,
   projects = [], // every stored project: the financial history of a worker (Squadra) reads them
+  openSquadra = false, // a job asked to land on the directory (CrewBlock > "Gestionar en Squadra"): the sheet opens once
+  onSquadraOpened = null,
 }) {
   const { t, lang, region } = useI18n();
   const [phase, setPhase] = useState('idle'); // idle | confirming | syncing | failed (sign-out)
@@ -74,6 +76,11 @@ export default function SettingsView({
   const toggleAcc = (key) => (isOpen) => setOpenAcc((o) => ({ ...o, [key]: isOpen }));
   const [editingAccount, setEditingAccount] = useState(false); // the account row is read-only until its pencil is tapped
   const [squadra, setSquadra] = useState(false); // the global directory of workers (full-screen sheet over Ajustes)
+  useEffect(() => {
+    if (!openSquadra) return;
+    setSquadra(true);
+    onSquadraOpened?.();
+  }, [openSquadra]); // eslint-disable-line react-hooks/exhaustive-deps
   const cloud = Boolean(backup?.enabled);
   const busy = phase === 'syncing';
 

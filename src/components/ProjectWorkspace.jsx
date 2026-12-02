@@ -91,7 +91,7 @@ export default function ProjectWorkspace({ fromAccounting = false, rendition = n
   return <TacticalWorkspace {...props} />;
 }
 
-function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onPro, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, sandbox = null, projects = [] }) {
+function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onPro, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, sandbox = null, projects = [], onOpenSquadra = null }) {
   const i18n = useI18n();
   const { t, region } = i18n;
   const draft = project.draft;
@@ -283,6 +283,12 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
             {t(`ws.guide.${step}`)}
           </p>
         )}
+        {step === 'add_partida' && !sandbox && !locked && (
+          // an empty job is not an empty screen: ONE tap adds and opens the first partida (nothing is created by itself, so deleting them all never loops)
+          <button type="button" onClick={addPartida} data-testid="ws-first-partida" className="flex min-h-[44px] items-center rounded-full bg-white/5 px-5 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+            {t('ws.guide.addNow')}
+          </button>
+        )}
         {!sandbox && (statusLine || canReprice) && (
           <div className="flex items-center justify-between gap-3 px-1">
             {statusLine ? (
@@ -302,10 +308,10 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         <PartidaList draft={draft} groups={groups} open={ui.open} locked={Boolean(locked)} onBlocked={blocked} showErrors onToggle={toggle} onUpdate={updatePartida} onTask={changeTask} onAdd={addPartida} onRemove={removePartida} onPrice={openPrice} result={result} setDraft={setDraft} projectLocation={location} mode={sandbox ? 'create' : 'edit'} projects={projects} />
         {/* the quick-control grid (Android settings style): each circle opens its content in a bottom sheet */}
         <div className="grid grid-cols-3 gap-4 p-4" data-testid="ws-menu">
-        <CrewBlock project={project} result={result} setProject={setProject} open={ui.open.crew} onToggle={toggle} geocode={geocode} />
+        <CrewBlock project={project} result={result} setProject={setProject} open={ui.open.crew} onToggle={toggle} geocode={geocode} onOpenSquadra={onOpenSquadra} />
         <FinanceBlock draft={draft} locked={Boolean(locked)} onBlocked={blocked} setDraft={edit} open={ui.open.finance} onToggle={toggle} />
         <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} />
-        <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} />
+        <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} onCompose={() => openDock('log')} />
         <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} />
         <TimelineBlock project={project} setProject={setProject} onBlocked={blocked} open={ui.open.timeline} onToggle={toggle} />
         {!sandbox && (

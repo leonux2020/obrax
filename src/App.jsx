@@ -247,6 +247,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   );
   const [sheet, setSheet] = useState(null); // { type: 'new' | 'edit', id? }
   const [tab, setTab] = useState('projects'); // bottom navigation: 'projects' | 'accounting' | 'copilot' (phone only) | 'settings' (all top-level screens)
+  const [squadraIntent, setSquadraIntent] = useState(false); // a job asked to land on Ajustes > Squadra (read once by SettingsView)
   const [copilotOpen, setCopilotOpen] = useState(false); // phone: the Copilot laid over the open project (the project stays mounted underneath)
   const [dashTab, setDashTab] = useState('active'); // dashboard tabs: 'active' | 'history'
   const [pickingRegion, setPickingRegion] = useState(false);
@@ -1375,6 +1376,10 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         dossierBusy={dossierBusy.includes(active.id)}
         onBack={closeProject}
         onEdit={() => setSheet({ type: 'edit', id: active.id })}
+        onOpenSquadra={() => {
+          setSquadraIntent(true);
+          goTab('settings');
+        }}
         onPro={openPaywall}
       />
     )
@@ -1417,6 +1422,8 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         onLogout={logout}
         onSwitchAccount={switchGoogleAccount}
         projects={projects}
+        openSquadra={squadraIntent}
+        onSquadraOpened={() => setSquadraIntent(false)}
       />
     </Suspense>
   ) : shownTab === 'copilot' ? (

@@ -206,7 +206,7 @@ function NoteRow({ entry, store, editing, setEditing, onDelete, onOpenPhoto, onS
  * Blobs in IndexedDB (notePhotos.js), never base64. Notes are not part of the quote, so the block stays usable while the quote is
  * locked. The parent opens it by itself when a new note arrives.
  */
-export default function LogBlock({ entries, onChange, open, onToggle, projectId = '_' }) {
+export default function LogBlock({ entries, onChange, open, onToggle, projectId = '_', onCompose = null }) {
   const { t, locale } = useI18n();
   const store = useMemo(() => notePhotosFor(projectId), [projectId]);
   const [ask, confirmNode] = useConfirm();
@@ -239,6 +239,14 @@ export default function LogBlock({ entries, onChange, open, onToggle, projectId 
 
   return (
     <Block icon={<BookOpenIcon size={32} />} label={t('ws.menu.log')} id="log" title={t('ws.log.title')} meta={entries.length ? String(entries.length) : ''} open={open} onToggle={onToggle} testId="ws-log">
+      {/* read AND write from the same place: "+ Nota" opens the very composer of the dock (the parent answers with the dock's own opener) */}
+      {onCompose && (
+        <div className="mb-2 flex justify-end">
+          <button type="button" onClick={onCompose} data-testid="wlog-add" className="flex min-h-[44px] items-center rounded-full bg-white/5 px-4 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+            {t('ws.log.add')}
+          </button>
+        </div>
+      )}
       {list.length === 0 ? (
         <p className="text-sm text-neutral-400" data-testid="wlog-empty">
           {t('ws.log.empty')}

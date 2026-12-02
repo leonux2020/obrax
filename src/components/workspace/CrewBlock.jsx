@@ -219,7 +219,7 @@ function WorkerCard({ row, apodo = '', health = false, emergency = false, file =
  * button, which opens the app's numpad); every advance is still one entry of `project.advances`, so the labour pool and the project's
  * cash (ledger.js) keep adding all of them. Nothing here is a theoretical estimate any more (no man-hours, no dead days, no bars).
  */
-export default function CrewBlock({ project, result, setProject, open, onToggle, geocode }) {
+export default function CrewBlock({ project, result, setProject, open, onToggle, geocode, onOpenSquadra = null }) {
   const { t, money, region, lang } = useI18n();
   const [editMode, setEditMode] = useState(false); // the pencil of the header: the delete icons only exist while it is on
   const [advFor, setAdvFor] = useState(null); // worker id whose advance is being typed on the pad
@@ -358,6 +358,12 @@ export default function CrewBlock({ project, result, setProject, open, onToggle,
             <p className="py-3 text-center text-sm text-neutral-400" data-testid="crew-nomatch">
               {t('ws.crew.noMatch')}
             </p>
+          )}
+          {onOpenSquadra && (directory.length === 0 || (typed !== '' && visible.length === 0 && suggestions.length === 0)) && (
+            // nobody to add here: people live in Ajustes > Squadra (a job never creates them), one tap away
+            <button type="button" onClick={onOpenSquadra} data-testid="crew-manage-squadra" className="mx-auto flex min-h-[44px] items-center rounded-full bg-white/5 px-5 text-sm font-light text-brand/90 transition active:scale-95 active:opacity-70">
+              {t('ws.crew.manage')}
+            </button>
           )}
           {visible.length > 0 && (
             <ul data-testid="crew-list">

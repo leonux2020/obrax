@@ -7,7 +7,7 @@ import { SEARCH_DEBOUNCE_MS, useCitySearch } from '../lib/useCitySearch.js';
 import { REGIONS } from '../lib/regions.js';
 import { marketChangeImpact, marketChangeNeedsConfirm, quoteLock } from '../lib/workspaceModel.js';
 import { hasPhaseDates } from '../lib/phases.js';
-import { normalizeLocation } from '../lib/ledger.js';
+import { normalizeLocation, projectTaxRate } from '../lib/ledger.js';
 import { BUDGET_MODELS, WORK_TYPES, cleanCityOrRegion, cleanWorkType, isClosed, modeForBudget, parseDay, toDayString } from '../lib/projects.js';
 import { sanitizePhone, sanitizeText } from '../lib/sanitize.js';
 import { Button, DateInput, Switch, TextField } from './ui.jsx';
@@ -108,6 +108,11 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
   const phased = editing && hasPhaseDates(project.phases);
   // a place = a non-empty city OR a saved point (a hand-typed city counts: no network is needed to create the job)
   const placeOk = Boolean(cleanCityOrRegion(form.cityOrRegion) || normalizeLocation(form.location));
+  // a city typed by hand without a point (no suggestion picked, no GPS): it names the place but cannot feed the weather or the distance filter
+  const noPoint = Boolean(cleanCityOrRegion(form.cityOrRegion)) && !normalizeLocation(form.location);
+  // EDITING: the tax of the job as it is now (the official rate or the one typed in Finanzas), read only: where it is changed is said, nothing is duplicated
+  const taxPct = editing ? Math.round(projectTaxRate(project) * 10000) / 100 : 0;
+  const taxLabel = taxPct > 0 ? `${REGIONS[project.draft.regionCode]?.taxName ?? ''} ${taxPct} %`.trim() : `${t('fin.tax.exempt')} 0 %`;
   const blocked = !editing && requirePlace && (!form.name.trim() || !placeOk);
 
   // The target button of the city field (the ONLY GPS control of the form): GPS fix -> Nominatim -> city name + saved coordinates. Silent: the icon pulses, no modal.
@@ -301,6 +306,11 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
           {REGIONS[form.regionCode].flag} {REGIONS[form.regionCode].currency}
         </p>
       )}
+      {editing && (
+        <p className="mt-1.5 text-xs font-light text-neutral-400" data-testid="project-tax-readonly">
+          {t('edit.taxReadonly', { tax: taxLabel })}
+        </p>
+      )}
       {marketNote && (
         <p role="status" className="mt-1.5 flex items-start gap-1.5 text-xs text-neutral-400" data-testid="project-market-warn">
           <Outline size={14} icon="info" className="mt-0.5 text-neutral-500">
@@ -408,6 +418,11 @@ export default function ProjectSheet({ project, draftMode = false, onSave, onDel
           <MapPinIcon size={16} />
           <span className="truncate">{cleanCityOrRegion(lastPlace.cityOrRegion)}</span>
         </button>
+      )}
+      {noPoint && places.length === 0 && (
+        <p role="status" data-testid="project-city-nocoords" className="mt-1.5 text-xs font-light text-neutral-400">
+          {t('newp.cityNoCoords')}
+        </p>
       )}
       {!['idle', 'asking'].includes(cityGeo) && (
         <p role="status" data-testid="project-city-error" className="mt-1.5 text-sm font-medium text-red-400">
