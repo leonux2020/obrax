@@ -549,9 +549,9 @@ describe('6. AI scanner bypass: localhost + Vite dev server only', () => {
     expect(devAiBypass({ dev: true, mode: 'development', host: '' })).toBe(false);
   });
 
-  it('the test runner never gets the bypass (paywall stays testable) and the workspace AI gate uses useAiAccess', () => {
+  it('the test runner never gets the bypass (paywall stays testable) and the workspace has NO AI gate any more (19B Option B: the receipt scanner is open, BYOK)', () => {
     expect(devAiBypass()).toBe(false);
     expect(aiAccess()).toBeNull();
-    expect(read('src/components/ProjectWorkspace.jsx')).toContain('useAiAccess()');
+    expect(read('src/components/ProjectWorkspace.jsx')).not.toContain('useAiAccess()');
   });
 });

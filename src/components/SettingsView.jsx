@@ -119,6 +119,7 @@ export default function SettingsView({
   projects = [], // every stored project: the financial history of a worker (Squadra) reads them
   openSquadra = false, // a job asked to land on the directory (CrewBlock > "Gestionar en Squadra"): the sheet opens once
   onSquadraOpened = null,
+  onSquadraClosed = null, // the directory was closed: App decides whether a job is waiting for the user (CrewBlock > Squadra)
 }) {
   const { t, lang, region } = useI18n();
   const [phase, setPhase] = useState('idle'); // idle | confirming | syncing | failed (sign-out)
@@ -133,6 +134,10 @@ export default function SettingsView({
     setSquadra(true);
     onSquadraOpened?.();
   }, [openSquadra]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeSquadra = () => {
+    setSquadra(false);
+    onSquadraClosed?.(); // App brings the user back to the job that asked for the directory (if any)
+  };
   const cloud = Boolean(backup?.enabled);
   const busy = phase === 'syncing';
 
@@ -449,7 +454,7 @@ export default function SettingsView({
           )}
         </div>
       </main>
-      {squadra && <SquadraSheet projects={projects} onClose={() => setSquadra(false)} />}
+      {squadra && <SquadraSheet projects={projects} onClose={closeSquadra} />}
     </div>
     </>
   );

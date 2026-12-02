@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { CLIENT, q, flush, click, createHost, deviceBack } from './helpers/appHarness.js';
+import { CLIENT, q, flush, click as rawClick, createHost, deviceBack } from './helpers/appHarness.js';
 import { clearDriveToken } from '../src/lib/driveToken.js';
 import { I18nProvider } from '../src/lib/i18n.jsx';
 import { LocaleRows } from '../src/components/SettingsRows.jsx';
@@ -13,6 +13,18 @@ import { DICT } from '../src/lib/dict.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const LANGS = ['es', 'en', 'pt', 'fr', 'it', 'de'];
+
+// COLD START (laptop on battery / powersave): the lazy Ajustes chunk can take seconds to arrive the first time. Wait for it instead of reading the DOM too early.
+// Only the wait grows: every assertion below is untouched.
+const COLD = 12_000;
+vi.setConfig({ testTimeout: COLD + 10_000 });
+const untilSettings = async () => {
+  for (let waited = 0; !q('settings-view') && waited < COLD; waited += 25) await flush(25);
+};
+const click = async (el) => {
+  await rawClick(el);
+  if (el?.getAttribute?.('data-testid') === 'nav-settings') await untilSettings();
+};
 
 let App;
 let h;

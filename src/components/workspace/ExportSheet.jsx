@@ -50,6 +50,12 @@ export default function ExportSheet({ onExport, onClose, canPdf, onSync = null, 
       <div className="mt-3 space-y-6" data-testid="export-sheet">
         <section data-testid="export-group-share">
           <h3 className={HEADING}>{t('ws.export.groupShare')}</h3>
+          {!canPdf && (
+            // the two PDFs are off for a reason the user can fix: say it, so a disabled button never looks broken
+            <p role="status" data-testid="export-reason" className="mt-2 px-1 text-sm font-light text-neutral-300">
+              {t('ws.export.needMeasures')}
+            </p>
+          )}
           <ul className="mt-2 space-y-2">
             {SHARE.map(([kind, Icon, label, hint]) => (
               <li key={kind}>

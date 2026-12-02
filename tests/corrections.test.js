@@ -258,12 +258,12 @@ describe('PDF export includes the attached photos', () => {
 
 describe('strings of this round exist in six languages', () => {
   it('share note, contractor signature, automatic crew and price refresh', () => {
-    const keys = ['pdf.shareTextOnly', 'sign.pro.title', 'sign.pro.hint', 'sign.pro.empty', 'sign.pro.change', 'sign.pro.remove', 'sign.pro.sheetTitle', 'sign.pro.sheetSubtitle', 'sched.auto', 'sched.auto.reset', 'sched.manual', 'sched.window', 'sched.deadline.ok', 'sched.deadline.over', 'sched.deadline.impossible', 'sched.noEnd', 'prices.auto', 'pro.plan.biennial', 'pro.price.biennial', 'pro.plan.popular', 'pro.permonth', 'pro.plan.flex'];
+    const keys = ['pdf.shareTextOnly', 'sign.pro.title', 'sign.pro.hint', 'sign.pro.empty', 'sign.pro.change', 'sign.pro.remove', 'sign.pro.sheetTitle', 'sign.pro.sheetSubtitle', 'sched.auto', 'sched.auto.reset', 'sched.manual', 'sched.window', 'sched.deadline.ok', 'sched.deadline.over', 'sched.deadline.impossible', 'sched.noEnd', 'prices.auto', 'pro.plan.annual', 'pro.price.annual', 'pro.byok', 'pro.b.history'];
     for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l}:${k}`).toBeTruthy();
     for (const l of LANGS) {
       expect(DICT[l]['sched.window']).toMatch(/\{start\}.*\{end\}/);
       expect(DICT[l]['sched.deadline.ok']).toContain('{days}');
-      expect(DICT[l]['pro.permonth']).toContain('{price}');
+      expect(DICT[l]['pro.permonth']).toBeUndefined(); // 19B: no fixed per-month price any more (one Annual Pass)
     }
   });
 });

@@ -56,6 +56,7 @@ const pop = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem('cp.pro.sim.v1', '1'); // 19B: the free plan is ONE job; this test is not about that limit, it needs several jobs (PRO on)
   resetRegistry();
   resetToasts();
   window.history.replaceState(null, '');

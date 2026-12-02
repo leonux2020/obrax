@@ -38,6 +38,7 @@ const setOnline = (value) => Object.defineProperty(navigator, 'onLine', { value,
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem('cp.pro.sim.v1', '1'); // 19B: the free plan is ONE job; this test is not about that limit, it needs several jobs (PRO on)
   sessionStorage.clear();
   clearDriveToken();
   resetToasts();

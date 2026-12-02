@@ -2,8 +2,20 @@
 // Ajustes is a TOP-LEVEL full-screen view wired to the bottom-nav tab (like native tabs), never a floating sheet.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { CLIENT, q, flush, click, createHost, deviceBack } from './helpers/appHarness.js';
+import { CLIENT, q, flush, click as rawClick, createHost, deviceBack } from './helpers/appHarness.js';
 import { clearDriveToken } from '../src/lib/driveToken.js';
+
+// COLD START (laptop on battery / powersave): the lazy Ajustes chunk can take seconds to arrive the first time. Wait for it instead of reading the DOM too early.
+// Only the wait grows: every assertion below is untouched.
+const COLD = 12_000;
+vi.setConfig({ testTimeout: COLD + 10_000 });
+const untilSettings = async () => {
+  for (let waited = 0; !q('settings-view') && waited < COLD; waited += 25) await flush(25);
+};
+const click = async (el) => {
+  await rawClick(el);
+  if (el?.getAttribute?.('data-testid') === 'nav-settings') await untilSettings();
+};
 
 let App;
 let h;

@@ -313,6 +313,7 @@ describe('"+" in the app: the sheet, nothing written until Crear', () => {
   });
 
   it('the chip offers the place of the latest job WITH its point: one tap and the new job is born with it (weather and radius from second 1)', async () => {
+    localStorage.setItem('cp.pro.sim.v1', '1'); // 19B: the free plan is ONE job; this test is not about that limit, it needs several jobs (PRO on)
     const first = newProject({ regionCode: 'CL', name: 'Casa Vieja', cityOrRegion: 'Santiago', location: SANTIAGO });
     await projectStore.save(first);
     await start();

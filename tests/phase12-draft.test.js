@@ -135,6 +135,7 @@ describe('what did not change', () => {
   });
 
   it('a second job is independent of the first one and of a cancelled sheet', async () => {
+    localStorage.setItem('cp.pro.sim.v1', '1'); // 19B: the free plan is ONE job; this test is not about that limit, it needs several jobs (PRO on)
     await createProjectViaDraft('Uno');
     await deviceBack();
     await click(q('fab-new'));

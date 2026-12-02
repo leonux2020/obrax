@@ -236,6 +236,7 @@ describe('Sensor vs state: a job\'s market is its own; the device sensor decides
   let h;
   const seed = (settings) => {
     localStorage.clear();
+    localStorage.setItem('cp.pro.sim.v1', '1'); // 19B: the free plan is ONE job; this test is not about that limit, it needs several jobs (PRO on)
     localStorage.setItem('cp.settings.v1', JSON.stringify(settings));
     localStorage.setItem('cp.user.v1', JSON.stringify({ provider: 'local', name: 'Ana' }));
     localStorage.setItem('cp.company.v1', JSON.stringify({ name: 'Aurora' }));

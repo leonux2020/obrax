@@ -3,7 +3,7 @@ import { useI18n } from '../lib/i18n.jsx';
 import { useMarketClock } from '../lib/marketClock.js';
 import { computeAll } from '../lib/engine.js';
 import { freezeSignature, pricingTime, planningTimeline } from '../lib/signature.js';
-import { LEDGER_LIMITS, cashSummary, findSameDayExpense, liquidity, newEntryId, projectMarket, withProjectContext } from '../lib/ledger.js';
+import { LEDGER_LIMITS, cashSummary, findSameDayExpense, liquidity, newEntryId, projectLiquidity, projectMarket, projectTaxReserve, withProjectContext } from '../lib/ledger.js';
 import { MAX_PARTIDAS, newPartida } from '../lib/draft.js';
 import { TASKS, defaultDims } from '../lib/tasks.js';
 import { projectClient, projectTitle } from '../lib/projects.js';
@@ -12,7 +12,6 @@ import { flushUserPrices } from '../lib/priceFeed.js';
 import { repriceProject, repricedCount } from '../lib/projectTotals.js';
 import { savedMeta } from '../lib/priceBook.js';
 import { lookupPrice } from '../lib/baseCatalog.js';
-import { useAiAccess } from '../lib/usePro.js';
 import { useOnline } from '../lib/useOnline.js';
 import { useProjectBook, usePriceFeed, usePriceStatus } from '../lib/usePrices.js';
 import { pushToast } from '../lib/notify.js';
@@ -91,12 +90,11 @@ export default function ProjectWorkspace({ fromAccounting = false, rendition = n
   return <TacticalWorkspace {...props} />;
 }
 
-function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onPro, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, sandbox = null, projects = [], onOpenSquadra = null }) {
+function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, company, receipts, enqueueReceipt, onEdit, onSyncDossier = null, onSendSheet = null, dossierBusy = false, geocode, sandbox = null, projects = [], onOpenSquadra = null }) {
   const i18n = useI18n();
   const { t, region } = i18n;
   const draft = project.draft;
   const regionCode = draft.regionCode;
-  const aiAccess = useAiAccess();
   const online = useOnline();
   const { now } = useMarketClock();
 
@@ -234,8 +232,12 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
   };
 
   // ---- dock + the rest ----------------------------------------------------------------------------------------------------------------
-  const openDock = (name) => (name === 'scan' && !aiAccess ? onPro('ai') : dispatch({ type: 'sheet', name }));
+  // Option B: the one free job has EVERY function open. The receipt scanner has no PRO lock: it asks for the user's own Gemini key (BYOK, KeyGate), not for a plan.
+  const openDock = (name) => dispatch({ type: 'sheet', name });
   const setList = (key) => (list) => setProject((p) => ({ ...p, [key]: list }));
+  // "Cerrar obra": the same standard closure as the switch of the job's details (closedAt = now, an earlier closing date is kept); the app then shows the Post-Mortem
+  const closeJob = () => setProject((p) => ({ ...p, closedAt: p.closedAt || Date.now() }));
+  const askClose = () => ask({ message: t('ws.close.ask'), confirmLabel: t('ws.close.confirm'), danger: false }, closeJob);
   // 19A: the SOFT duplicate check, one for every channel that reaches this screen (manual form, receipt sheet): the same day + the same amount as an expense already in the
   // job asks through ConfirmSheet ("save anyway?"); nothing is blocked, two purchases of the same price do happen. `proceed` runs on the user's yes (or at once, with no twin).
   const guardDuplicate = (lines, proceed) => {
@@ -336,7 +338,7 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         <div className="grid grid-cols-3 gap-4 p-4" data-testid="ws-menu">
         <CrewBlock project={project} result={result} setProject={setProject} open={ui.open.crew} onToggle={toggle} geocode={geocode} onOpenSquadra={onOpenSquadra} />
         <FinanceBlock draft={draft} locked={Boolean(locked)} onBlocked={blocked} setDraft={edit} open={ui.open.finance} onToggle={toggle} />
-        <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} />
+        <CashBlock projectId={project.id} total={total} payments={project.payments} onChange={setList('payments')} open={ui.open.cash} onToggle={toggle} liquid={sandbox ? null : projectLiquidity(project)} taxReserve={sandbox ? 0 : projectTaxReserve(project)} />
         <LogBlock entries={project.logbook} onChange={setList('logbook')} open={ui.open.log} onToggle={toggle} projectId={project.id} onCompose={() => openDock('log')} />
         <ExpensesBlock expenses={project.expenses} queued={queued} receipts={receipts} onChange={setList('expenses')} open={ui.open.expenses} onToggle={toggle} onAdd={sandbox || project.closedAt ? null : openManual} />
         <TimelineBlock project={project} setProject={setProject} onBlocked={blocked} open={ui.open.timeline} onToggle={toggle} />
@@ -356,6 +358,13 @@ function TacticalWorkspace({ project, setProject, setDraft, photos, setPhotos, c
         {/* machinery has no module of its own: each task lists the machines it uses; exceptions surface in the tray */}
         <AlertTray alerts={projectAlerts(project, t, { now: Date.now(), budget: result.valid ? total : null, queue: queued, money: (n) => i18n.moneyIn(n, projectMarket(project).currency) }).filter((a) => a.kind !== 'deadline')} />
       </div>
+      {!sandbox && !project.closedAt && (
+        <div className="flex justify-center px-3 pt-4">
+          <button type="button" onClick={askClose} data-testid="ws-close-project" className="flex min-h-[44px] items-center rounded-full px-5 text-sm font-light text-neutral-400 transition active:scale-95 active:opacity-70">
+            {t('ws.close.btn')}
+          </button>
+        </div>
+      )}
 
       {sandbox ? <DraftBar onSimulate={simulate} onSave={requestSave} /> : <Dock onOpen={openDock} queued={queued.filter((r) => r.status === 'pending' || r.status === 'sending').length} />}
 

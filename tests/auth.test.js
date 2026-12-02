@@ -252,8 +252,8 @@ describe('PRO paywall opens when a locked function is used', () => {
     await click(q('fab-new'));
     expect(q('pro-paywall')).not.toBeNull();
     expect(q('project-save')).toBeNull(); // no new-project form
-    expect(q('pro-reason').textContent).toContain(`${FREE_PROJECT_LIMIT} proyectos`);
-    expect(q('pro-paywall').querySelector('[data-active="true"]').textContent).toContain('Sin límites de proyectos');
+    expect(q('pro-reason').textContent).toContain(`${FREE_PROJECT_LIMIT} obra`); // 19B Option B: the free plan is ONE job
+    expect(q('pro-paywall').querySelector('[data-active="true"]').textContent).toContain('Obras ilimitadas');
     expect(host.querySelectorAll('[data-testid="project-card"]')).toHaveLength(FREE_PROJECT_LIMIT);
 
     await click(q('pro-back')); // free navigation back
@@ -317,8 +317,9 @@ describe('BYOK: the app ships no Gemini key; each user brings their own', () => 
   });
 
   it('new strings exist in six languages with matching placeholders', () => {
-    const keys = ['login.google.loading', 'login.google.offline', 'login.google.note', 'settings.account.google', 'settings.account.link', 'pro.locked.projects', 'pro.locked.ai'];
+    const keys = ['login.google.loading', 'login.google.offline', 'login.google.note', 'settings.account.google', 'settings.account.link', 'pro.locked.projects'];
     for (const l of LANGS) expect(DICT[l]['pro.locked.drive'], l).toBeUndefined();
+    for (const l of LANGS) expect(DICT[l]['pro.locked.ai'], l).toBeUndefined(); // 19B: the receipt scanner has no PRO lock
     for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l}:${k}`).toBeTruthy();
     for (const l of LANGS) expect(DICT[l]['pro.locked.projects'], l).toContain('{n}');
   });

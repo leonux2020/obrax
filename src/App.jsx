@@ -248,6 +248,7 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
   const [sheet, setSheet] = useState(null); // { type: 'new' | 'edit', id? }
   const [tab, setTab] = useState('projects'); // bottom navigation: 'projects' | 'accounting' | 'copilot' (phone only) | 'settings' (all top-level screens)
   const [squadraIntent, setSquadraIntent] = useState(false); // a job asked to land on Ajustes > Squadra (read once by SettingsView)
+  const [returnToProjectId, setReturnToProjectId] = useState(null); // the job that asked for Squadra: closing the sheet brings the user back to it (then it is cleared)
   const [copilotOpen, setCopilotOpen] = useState(false); // phone: the Copilot laid over the open project (the project stays mounted underneath)
   const [dashTab, setDashTab] = useState('active'); // dashboard tabs: 'active' | 'history'
   const [pickingRegion, setPickingRegion] = useState(false);
@@ -1377,10 +1378,10 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         onBack={closeProject}
         onEdit={() => setSheet({ type: 'edit', id: active.id })}
         onOpenSquadra={() => {
+          setReturnToProjectId(active.id);
           setSquadraIntent(true);
           goTab('settings');
         }}
-        onPro={openPaywall}
       />
     )
   ) : draftProject ? (
@@ -1397,7 +1398,6 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
       receipts={receipts}
       enqueueReceipt={async () => null}
       onEdit={() => setSheet({ type: 'editDraft' })}
-      onPro={openPaywall}
       sandbox={{ onSave: saveDraft, onDiscard: discardDraft, onKeep: () => setLeaveAsk(false), leaveAsk }}
     />
   ) : tab === 'settings' ? (
@@ -1424,6 +1424,14 @@ export default function App({ onSignedOut = goToStart, installed = isStandalone(
         projects={projects}
         openSquadra={squadraIntent}
         onSquadraOpened={() => setSquadraIntent(false)}
+        onSquadraClosed={() => {
+          const id = returnToProjectId;
+          setReturnToProjectId(null);
+          if (id && projects?.some((p) => p.id === id)) {
+            setTab('projects'); // the job opens over the top-level screen it came from, not over Ajustes
+            openProject(id);
+          }
+        }}
       />
     </Suspense>
   ) : shownTab === 'copilot' ? (

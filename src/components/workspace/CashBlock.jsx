@@ -121,7 +121,7 @@ function PaymentHistory({ payments, store, onDelete, onOpenPhoto, when, saving }
  * is added the bar of Zone A moves (both read cashSummary(total, payments)). Payments are not part of the quote, so this block
  * stays editable while the quote is locked (frozen / signed).
  */
-export default function CashBlock({ total, payments, onChange, open, onToggle, projectId = '_' }) {
+export default function CashBlock({ total, payments, onChange, open, onToggle, projectId = '_', liquid = null, taxReserve = 0 }) {
   const { t, money, region, locale } = useI18n();
   const store = useMemo(() => paymentPhotosFor(projectId), [projectId]);
   const fileRef = useRef(null);
@@ -145,6 +145,11 @@ export default function CashBlock({ total, payments, onChange, open, onToggle, p
   const [pad, setPad] = useState(false);
   const [saving, setSaving] = useState(() => new Set()); // payments whose proof photo is still being written to the device
   const summary = cashSummary(total, payments);
+  // What is really the contractor's once the tax collected is set aside (it belongs to the tax office): liquidity - tax reserve. The tax printed on the RECEIPTS is not subtracted
+  // (the conservative accounting rule in Chile). `liquid` null = the caller has no ledger (a draft): nothing is shown.
+  const reserve = Number.isFinite(taxReserve) && taxReserve > 0 ? taxReserve : 0;
+  const available = Number.isFinite(liquid) ? Math.round((liquid - reserve) * 100) / 100 : null;
+  const showAvailable = available !== null && (liquid !== 0 || reserve > 0);
   const full = payments.length >= LEDGER_LIMITS.payments;
   const ready = amount > 0 && !full && !busy;
   const when = (ms) => (ms ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(ms)) : '');
@@ -242,6 +247,27 @@ export default function CashBlock({ total, payments, onChange, open, onToggle, p
             </div>
           </div>
         </dl>
+        {showAvailable && (
+          <div data-testid="cash-after-tax" className="space-y-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <span data-testid="cash-available-label" className="text-xs text-neutral-500">
+                {t('ws.cash.available')}
+              </span>
+              <span data-testid="cash-available" data-value={available} className={`min-w-0 truncate text-lg font-medium tabular-nums ${available < 0 ? 'text-red-400/90' : 'text-neutral-200'}`}>
+                {money(available)}
+              </span>
+            </div>
+            {reserve > 0 && (
+              <div className="flex items-baseline justify-between gap-3 text-xs text-neutral-500">
+                <span>{t('ws.cash.taxReserve')}</span>
+                <span data-testid="cash-tax-reserve" data-value={reserve} className="min-w-0 truncate tabular-nums">
+                  {money(reserve)}
+                </span>
+              </div>
+            )}
+            <p className="text-xs font-light text-neutral-500">{t('ws.cash.availableHint')}</p>
+          </div>
+        )}
         {summary.overpaid && (
           <p role="status" className="border-l-2 border-[#e8c35f] pl-2 text-xs font-medium text-[#e8c35f]" data-testid="cash-over">
             {t('ws.cash.over')}

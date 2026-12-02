@@ -3,10 +3,22 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { act } from 'react';
 import { createFakeDrive } from './helpers/fakeDrive.js';
-import { CLIENT, q, flush, click, installFakeGoogle, createHost } from './helpers/appHarness.js';
+import { CLIENT, q, flush, click as rawClick, installFakeGoogle, createHost } from './helpers/appHarness.js';
 import { parseBackup } from '../src/lib/backup.js';
 import { clearDriveToken } from '../src/lib/driveToken.js';
 import { upsertWorker } from '../src/lib/workers.js';
+
+// COLD START (laptop on battery / powersave): the lazy Ajustes chunk can take seconds to arrive the first time. Wait for it instead of reading the DOM too early.
+// Only the wait grows: every assertion below is untouched.
+const COLD = 12_000;
+vi.setConfig({ testTimeout: COLD + 13_000 });
+const untilSettings = async () => {
+  for (let waited = 0; !q('settings-view') && waited < COLD; waited += 25) await flush(25);
+};
+const click = async (el) => {
+  await rawClick(el);
+  if (el?.getAttribute?.('data-testid') === 'nav-settings') await untilSettings();
+};
 
 let App;
 let drive;

@@ -1,11 +1,11 @@
-// Freemium gate. There is no billing yet, so nobody is PRO (unless the temporary quality-control switch below is on):
-// every locked feature opens the paywall.
+// Freemium gate, Option B: ONE job in total is free and it has EVERY function open (no lock inside it). The only wall is the second job
+// (the Annual Pass, ProPaywall). There is no billing yet, so nobody is PRO (unless the temporary quality-control switch below is on).
 // Features that can be locked (ids match the benefits listed on ProPaywall):
-//   'projects' -> more than FREE_PROJECT_LIMIT projects
-//   'ai'       -> AI invoice reading (Phase 5, via the server proxy)
+//   'projects' -> more than FREE_PROJECT_LIMIT projects (closed ones count: no endless free history)
+//   'ai'       -> kept for the invoice-reading code path (isProFeature); the receipt scanner itself is open, it runs on the user's own Gemini key (BYOK)
 // Google Drive backup is a FREE feature (a switch in Ajustes), not a PRO one.
 
-export const FREE_PROJECT_LIMIT = 3;
+export const FREE_PROJECT_LIMIT = 1;
 export const PRO_FEATURES = Object.freeze(['projects', 'ai']);
 
 // Placeholder until a payment gateway exists: nobody is PRO. The ONLY way in is a DEVELOPMENT-ONLY switch
